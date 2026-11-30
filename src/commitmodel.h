@@ -4,6 +4,9 @@
 #include <QCache>
 #include <QHash>
 #include <QObject>
+#include <atomic>
+#include <map>
+#include <memory>
 
 // Refs pointing at one commit, grouped the way GitKraken shows them:
 // local "main" and "origin/main" become one pill with two icons.
@@ -18,6 +21,7 @@ class CommitModel : public QObject {
     Q_OBJECT
 public:
     explicit CommitModel(QObject *parent = nullptr) : QObject(parent) {}
+    ~CommitModel() override;
 
     void setData(const QString &root, LoadResult &res);
 
@@ -32,6 +36,12 @@ public:
     int wipCount() const { return m_wipCount; }
     int lanes() const { return m_lanes; }
 
+    // Lines added plus removed against the first parent, binary files and the
+    // ones the commit's .gitattributes marks linguist-generated or -vendored
+    // left out. -1 for merges, and until a worker has counted it: asking
+    // queues the row, blastReady follows.
+    int blast(int row);
+
     int indexOf(const QString &id) const;
     QString idAt(int i) const { return row(i) ? m_rows[i].id() : QString(); }
 
@@ -44,6 +54,7 @@ public:
 signals:
     void reset();
     void searchFinished();
+    void blastReady();
 
 private:
     struct Text {
@@ -63,6 +74,14 @@ private:
     mutable GRepo m_repo;
     mutable QCache<int, Text> m_text{4000};
     Text m_empty = {};
+
+    void countBlast();
+    void stopBlast();
+    static constexpr size_t blastBatch = 64; // at most a few screens of rows per count
+    std::map<RawOid, int> m_blastCache;      // by commit, so it outlives a reload; ~70 bytes a commit seen
+    std::vector<RawOid> m_blastWant;
+    std::shared_ptr<std::atomic<bool>> m_blastStop = std::make_shared<std::atomic<bool>>(false);
+    bool m_blastBusy = false;
 
     std::vector<char> m_hits;
     QList<int> m_hitList;

@@ -44,9 +44,52 @@ QList<RefGroup> groupRefs(const QList<RefLabel> &refs) {
     return groups;
 }
 
+// Linguist's attributes, from the commit as well as the checkout: "path
+// linguist-generated" and "path linguist-generated=true" both count.
+bool generatedOrVendored(git_repository *repo, const git_oid &commit, const char *path) {
+    const char *names[] = {"linguist-generated", "linguist-vendored"};
+    const char *values[2] = {};
+    git_attr_options opts = GIT_ATTR_OPTIONS_INIT;
+    opts.flags = GIT_ATTR_CHECK_INCLUDE_COMMIT | GIT_ATTR_CHECK_NO_SYSTEM;
+    opts.attr_commit_id = commit;
+    if (git_attr_get_many_ext(values, repo, &opts, path, 2, names)) return false;
+    auto set = [](const char *v) { return GIT_ATTR_IS_TRUE(v) || (GIT_ATTR_HAS_VALUE(v) && !std::strcmp(v, "true")); };
+    return set(values[0]) || set(values[1]);
+}
+
+// See CommitModel::blast.
+int linesChanged(git_repository *repo, const RawOid &id) {
+    git_oid oid = {};
+    std::memcpy(oid.id, id.data(), 20);
+    GCommit c, parent;
+    GTree tree, parentTree;
+    if (git_commit_lookup(c.out(), repo, &oid) || git_commit_tree(tree.out(), c)) return -1;
+    if (git_commit_parentcount(c) && (git_commit_parent(parent.out(), c, 0) || git_commit_tree(parentTree.out(), parent))) return -1;
+    GDiff diff;
+    if (git_diff_tree_to_tree(diff.out(), repo, parentTree, tree, nullptr)) return -1;
+    git_diff_find_options find = GIT_DIFF_FIND_OPTIONS_INIT;
+    find.flags = GIT_DIFF_FIND_RENAMES;
+    git_diff_find_similar(diff, &find);
+
+    int lines = 0;
+    for (size_t i = 0, n = git_diff_num_deltas(diff); i < n; ++i) {
+        if (generatedOrVendored(repo, oid, git_diff_get_delta(diff, i)->new_file.path)) continue;
+        GPatch patch;
+        size_t added = 0, removed = 0;
+        if (!git_patch_from_diff(patch.out(), diff, i) && patch && !git_patch_line_stats(nullptr, &added, &removed, patch))
+            lines += int(added + removed);
+    }
+
+    return lines;
+}
+
 } // namespace
 
 void CommitModel::setData(const QString &root, LoadResult &res) {
+    if (root != m_root) {
+        stopBlast();
+        m_blastCache.clear();
+    }
     m_root = root;
     m_rows = std::move(res.rows);
     m_edges = std::move(res.edges);
@@ -95,6 +138,61 @@ const QList<RefGroup> &CommitModel::refs(int i) const {
     static const QList<RefGroup> none;
     auto it = m_refs.constFind(i);
     return it == m_refs.constEnd() ? none : *it;
+}
+
+CommitModel::~CommitModel() { stopBlast(); }
+
+int CommitModel::blast(int row) {
+    const CommitRow *r = this->row(row);
+    if (!r || r->wip || r->merge) return -1; // a merge's diff is work done on the other side
+    if (auto it = m_blastCache.find(r->oid); it != m_blastCache.end()) return it->second;
+    if (std::find(m_blastWant.begin(), m_blastWant.end(), r->oid) == m_blastWant.end()) {
+        // the rows painted last are the ones on screen; older wants were scrolled past
+        if (m_blastWant.size() >= blastBatch) m_blastWant.erase(m_blastWant.begin());
+        m_blastWant.push_back(r->oid);
+    }
+    if (!m_blastBusy) {
+        m_blastBusy = true;
+        QMetaObject::invokeMethod(this, &CommitModel::countBlast, Qt::QueuedConnection);
+    }
+
+    return -1;
+}
+
+// Drops the running count: on a repository switch and at exit.
+void CommitModel::stopBlast() {
+    *m_blastStop = true;
+    m_blastStop = std::make_shared<std::atomic<bool>>(false);
+    m_blastWant.clear();
+    m_blastBusy = false;
+}
+
+// One worker at a time, over the rows painted since it last ran.
+void CommitModel::countBlast() {
+    std::vector<RawOid> oids = std::move(m_blastWant);
+    m_blastWant.clear();
+    if (oids.empty()) {
+        m_blastBusy = false;
+        return;
+    }
+    const auto stop = m_blastStop;
+    QtConcurrent::run([root = m_root, oids = std::move(oids), stop]() {
+        std::vector<std::pair<RawOid, int>> out;
+        GRepo repo;
+        const bool ok = openRepo(repo, root); // when not, -1 for all: asked once, not again on every paint
+        for (size_t i = 0; i < oids.size() && !*stop; ++i) out.emplace_back(oids[i], ok ? linesChanged(repo, oids[i]) : -1);
+
+        return out;
+    }).then(this, [this, stop](const std::vector<std::pair<RawOid, int>> &counted) {
+        if (*stop) return; // stopBlast already let the next count start
+        for (const auto &[oid, lines] : counted) m_blastCache[oid] = lines;
+        m_blastBusy = false;
+        if (!m_blastWant.empty()) {
+            m_blastBusy = true;
+            countBlast();
+        }
+        emit blastReady();
+    });
 }
 
 int CommitModel::indexOf(const QString &id) const {
