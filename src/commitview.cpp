@@ -26,6 +26,29 @@ QString relativeTime(qint64 t) {
     return QLocale().toString(date, date.year() == QDate::currentDate().year() ? QStringLiteral("d MMM") : QStringLiteral("d MMM yyyy"));
 }
 
+// How much a commit moved, from a pencil to a nuke, by lines added plus
+// removed (CommitModel::blast). The steps are meant to make a typical commit
+// a sword or a firecracker and leave the nuke for the rare sweeping one.
+struct Blast {
+    QString icon, name;
+};
+
+Blast blastRadius(int lines) {
+    static const struct {
+        int max;
+        Blast blast = {};
+    } steps[] = {
+        {20, {QString::fromUtf8("\xe2\x9c\x8f\xef\xb8\x8f"), QStringLiteral("pencil")}},          // UTF-8 for "✏️" (pencil)
+        {80, {QString::fromUtf8("\xf0\x9f\x97\xa1\xef\xb8\x8f"), QStringLiteral("sword")}},      // UTF-8 for "🗡️" (dagger)
+        {250, {QString::fromUtf8("\xf0\x9f\xa7\xa8"), QStringLiteral("firecracker")}},             // UTF-8 for "🧨" (firecracker)
+        {800, {QString::fromUtf8("\xf0\x9f\x92\xa3"), QStringLiteral("bomb")}},                    // UTF-8 for "💣" (bomb)
+    };
+    for (const auto &s : steps)
+        if (lines <= s.max) return s.blast;
+
+    return {QString::fromUtf8("\xe2\x98\xa2\xef\xb8\x8f"), QStringLiteral("nuke")}; // UTF-8 for "☢️" (radioactive)
+}
+
 QColor withAlpha(QColor c, qreal a) {
     c.setAlphaF(a);
     return c;
@@ -51,6 +74,7 @@ CommitView::CommitView(CommitModel *model, QWidget *parent) : QAbstractScrollAre
         viewport()->update();
     });
     connect(m_model, &CommitModel::searchFinished, viewport(), qOverload<>(&QWidget::update));
+    connect(m_model, &CommitModel::blastReady, viewport(), qOverload<>(&QWidget::update));
     connect(AvatarCache::instance(), &AvatarCache::ready, viewport(), qOverload<>(&QWidget::update));
 }
 
@@ -77,6 +101,7 @@ int CommitView::refsWidth() const {
 
 int CommitView::authorWidth() const { return viewport()->width() > 1000 ? 150 : 0; }
 int CommitView::dateWidth() const { return viewport()->width() > 700 ? 96 : 0; }
+int CommitView::blastWidth() const { return dateWidth() ? theme::z(24) : 0; }
 
 void CommitView::relayout() {
     const int visible = viewport()->height();
@@ -256,8 +281,8 @@ void CommitView::paintRow(QPainter &p, int row, int y) {
 
     const int rw = refsWidth();
     const auto &refs = m_model->refs(row);
-    const int dw = dateWidth(), aw = authorWidth();
-    const qreal right = w - dw - aw - 12;
+    const int dw = dateWidth(), aw = authorWidth(), bw = blastWidth();
+    const qreal right = w - dw - bw - aw - 12;
     qreal x = rw + gw + 6;
     if (rw && !refs.isEmpty()) {
         // left column: the most relevant ref as a chip, "+N" for the rest, and a
@@ -344,14 +369,31 @@ void CommitView::paintRow(QPainter &p, int row, int y) {
         }
     }
 
-    // author, date
-    p.setFont(theme::uiFont(12));
-    p.setPen(theme::dim);
-    if (aw && !r->wip)
-        p.drawText(QRect(w - dw - aw - 4, y, aw - 8, rowHeight()), Qt::AlignVCenter,
-            QFontMetrics(p.font()).elidedText(m_model->authorOf(r), Qt::ElideRight, aw - 8));
-    if (dw && !r->wip) p.drawText(QRect(w - dw - 4, y, dw - 10, rowHeight()), Qt::AlignVCenter | Qt::AlignRight, relativeTime(r->time));
+    paintColumns(p, row, y);
     p.restore();
+}
+
+QRect CommitView::blastRect(int y) const {
+    const int bw = blastWidth();
+    return QRect(viewport()->width() - dateWidth() - bw, y, bw, rowHeight());
+}
+
+// The right-hand columns: author, blast radius, date.
+void CommitView::paintColumns(QPainter &p, int row, int y) {
+    const CommitRow *r = m_model->row(row);
+    if (r->wip) return;
+    const int w = viewport()->width(), dw = dateWidth(), aw = authorWidth();
+    const QRect blast = blastRect(y);
+    p.setPen(theme::dim);
+    if (const int lines = blast.width() ? m_model->blast(row) : -1; lines >= 0) {
+        p.setFont(theme::uiFont(14)); // emoji read small at the text's size
+        p.drawText(blast, Qt::AlignCenter, blastRadius(lines).icon);
+    }
+    p.setFont(theme::uiFont(12));
+    if (aw)
+        p.drawText(QRect(blast.left() - aw - 4, y, aw - 8, rowHeight()), Qt::AlignVCenter,
+            QFontMetrics(p.font()).elidedText(m_model->authorOf(r), Qt::ElideRight, aw - 8));
+    if (dw) p.drawText(QRect(w - dw - 4, y, dw - 10, rowHeight()), Qt::AlignVCenter | Qt::AlignRight, relativeTime(r->time));
 }
 
 // ---------- input ----------
@@ -405,7 +447,11 @@ bool CommitView::viewportEvent(QEvent *e) {
         QString tip;
         if (row && !row->wip) {
             const int x = he->pos().x();
-            if (dateWidth() && x > viewport()->width() - dateWidth() - 4)
+            const QRect blast = blastRect(0);
+            const int lines = blast.width() && x >= blast.left() && x <= blast.right() ? m_model->blast(r) : -1;
+            if (lines >= 0)
+                tip = QStringLiteral("%1: %2 lines changed").arg(blastRadius(lines).name).arg(lines);
+            else if (dateWidth() && x > viewport()->width() - dateWidth() - 4)
                 tip = QLocale().toString(QDateTime::fromSecsSinceEpoch(row->time), QLocale::LongFormat);
             else if (x < refsWidth()) {
                 QStringList refs;
