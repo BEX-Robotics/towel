@@ -160,6 +160,12 @@ QSplitter::handle { background: #2b2f37; }
 QSplitter::handle:hover { background: #3fa2f7; }
 QScrollArea { border: none; }
 QDialog { background: #21242b; }
+QTabBar::tab {
+  background: transparent; color: #8d94a1; padding: 6px 14px; margin-right: 2px;
+  border: none; border-top-left-radius: 6px; border-top-right-radius: 6px;
+}
+QTabBar::tab:hover { background: #2a2e37; color: #d8dce3; }
+QTabBar::tab:selected { background: #1b1d22; color: #ffffff; font-weight: bold; }
 )");
 }
 

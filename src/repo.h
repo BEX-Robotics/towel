@@ -31,6 +31,7 @@ public:
     int lanes() const { return m_lanes; }
     bool isOpen() const { return !m_path.isEmpty(); }
     bool loading() const { return m_loading; }
+    bool openingOther() const { return m_loading && m_loadPath != m_path; } // a switch to another repository is loading
     QString error() const { return m_error; }
     CommitModel *commits() { return &m_commits; }
     const DiffDoc &diff() const { return m_diff; }
@@ -139,6 +140,7 @@ private:
     void loadDoc(std::function<DiffData()> load);
     void saveGraphFilter(const GraphFilter &f);
     GraphFilter m_filter = {};
+    QString m_loadPath; // what the latest open() asked for
     explicit Repo(QObject *parent = nullptr);
 
     void rebaseThenPush(const QString &tracking, int depth, const QString &fingerprint, bool only);

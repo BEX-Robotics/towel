@@ -245,6 +245,7 @@ void Repo::open(const QString &pathOrURL) {
     QString p = pathOrURL;
     if (p.startsWith(QLatin1String("file:"))) p = QUrl(p).toLocalFile();
     if (p.isEmpty()) return;
+    m_loadPath = p;
     const quint64 gen = ++m_loadGen;
     m_loading = true;
     emit loadingChanged();
@@ -328,6 +329,7 @@ void Repo::saveGraphFilter(const GraphFilter &f) {
 }
 
 void Repo::refresh() {
+    if (openingOther()) return; // another repository is opening: its load wins
     if (!m_path.isEmpty()) open(m_path);
 }
 
