@@ -374,6 +374,11 @@ void FileList::mousePressEvent(QMouseEvent *e) {
         emit fileClicked(m_files[i].toMap());
 }
 
+void FileList::contextMenuEvent(QContextMenuEvent *e) {
+    const int i = e->pos().y() / fileRowHeight();
+    if (i >= 0 && i < m_files.size()) emit menuRequested(m_files[i].toMap(), e->globalPos());
+}
+
 void FileList::mouseDoubleClickEvent(QMouseEvent *e) {
     const int i = int(e->position().y()) / fileRowHeight();
     if (!m_action.isEmpty() && i >= 0 && i < m_files.size() && !actionRect(i).contains(e->position().toPoint()))
@@ -515,6 +520,7 @@ DetailsPanel::DetailsPanel(QWidget *parent) : QScrollArea(parent) {
     v->addWidget(m_files);
     v->addStretch(1);
     connect(m_files, &FileList::fileClicked, this, &DetailsPanel::openFile);
+    connect(m_files, &FileList::menuRequested, this, &DetailsPanel::fileMenu);
 
     setWidget(m_content);
     setDetails({}, 0, 0);

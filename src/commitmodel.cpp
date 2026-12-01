@@ -1,5 +1,7 @@
 #include "commitmodel.h"
 #include "gitload.h"
+#include <QCoreApplication>
+#include <QProcess>
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 #include <cstring>
@@ -110,7 +112,7 @@ void CommitModel::setData(const QString &root, LoadResult &res) {
     m_hits.clear();
     m_hitList.clear();
     m_searching = false;
-    ++m_searchGen;
+    *m_searchLive = ++m_searchGen;
     emit reset();
 }
 
@@ -140,7 +142,19 @@ const QList<RefGroup> &CommitModel::refs(int i) const {
     return it == m_refs.constEnd() ? none : *it;
 }
 
-CommitModel::~CommitModel() { stopBlast(); }
+CommitModel::CommitModel(QObject *parent) : QObject(parent) {
+    // the model outlives the event loop, so stop its workers when the app quits rather than
+    // let the thread pool wait for a long git log
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
+        stopBlast();
+        *m_searchLive = 0;
+    });
+}
+
+CommitModel::~CommitModel() {
+    stopBlast();
+    *m_searchLive = 0; // a file: or code: search kills its git
+}
 
 int CommitModel::blast(int row) {
     const CommitRow *r = this->row(row);
@@ -209,6 +223,8 @@ int CommitModel::indexOf(const QString &id) const {
 void CommitModel::search(const QString &query) {
     const QString q = query.trimmed();
     const quint64 gen = ++m_searchGen;
+    *m_searchLive = gen;
+    if (q.startsWith(QLatin1String("file:")) || q.startsWith(QLatin1String("code:"))) return searchLog(q, gen);
     if (q.isEmpty()) {
         m_searching = false;
         m_hits.clear();
@@ -260,13 +276,62 @@ void CommitModel::search(const QString &query) {
             if (msg && QByteArray(msg).toLower().contains(needle)) hits[i] = 1;
         }
         return hits;
-    }).then(this, [this, gen](std::vector<char> hits) {
-        if (gen != m_searchGen) return;
-        m_searching = true;
-        m_hits = std::move(hits);
-        m_hitList.clear();
-        for (int i = 0; i < int(m_hits.size()); ++i)
-            if (m_hits[i]) m_hitList.append(i);
-        emit searchFinished();
-    });
+    }).then(this, [this, gen](std::vector<char> hits) { applyHits(gen, std::move(hits)); });
+}
+
+void CommitModel::applyHits(quint64 gen, std::vector<char> hits) {
+    if (gen != m_searchGen) return;
+    m_searching = true;
+    m_hits = std::move(hits);
+    m_hitList.clear();
+    for (int i = 0; i < int(m_hits.size()); ++i)
+        if (m_hits[i]) m_hitList.append(i);
+    emit searchFinished();
+}
+
+// "file:path" and "code:text": the commits git log finds, the file's history
+// across renames or the commits that added or removed the text (log -S). A
+// newer search kills the git it started.
+void CommitModel::searchLog(const QString &q, quint64 gen) {
+    const QString what = q.mid(5).trimmed();
+    // the refs the graph is built from, not --all: a stash renaming the file would bend --follow
+    QStringList args{QStringLiteral("log"), QStringLiteral("--branches"), QStringLiteral("--remotes"), QStringLiteral("--tags"), QStringLiteral("--format=%H")};
+    if (m_repo && git_repository_head_unborn(m_repo) == 0) args << QStringLiteral("HEAD"); // a detached HEAD has no branch; an unborn one would fail
+    if (q.startsWith(QLatin1String("code:")))
+        args << QStringLiteral("-S") + what << QStringLiteral("--");
+    else if (what.endsWith(QLatin1Char('/'))) // a folder can't be followed
+        args << QStringLiteral("--") << what;
+    else
+        args << QStringLiteral("--follow") << QStringLiteral("--") << what;
+    std::vector<RawOid> oids;
+    oids.reserve(m_rows.size());
+    for (const auto &r : m_rows) oids.push_back(r.oid);
+    QtConcurrent::run([root = m_root, args, oids = std::move(oids), live = m_searchLive, gen]() {
+        std::vector<char> hits(oids.size(), 0);
+        QProcess p;
+        p.setWorkingDirectory(root);
+        p.start(QStringLiteral("git"), args);
+        if (!p.waitForStarted(5000)) return hits;
+        QByteArray out;
+        while (p.state() != QProcess::NotRunning && !p.waitForFinished(100)) {
+            out += p.readAllStandardOutput();
+            if (*live == gen) continue;
+            p.kill();
+            p.waitForFinished();
+            return hits;
+        }
+        out += p.readAllStandardOutput();
+        std::vector<RawOid> found;
+        for (const QByteArray &line : out.split('\n')) {
+            const QByteArray bytes = QByteArray::fromHex(line.trimmed());
+            if (bytes.size() != 20) continue;
+            RawOid o = {};
+            std::memcpy(o.data(), bytes.constData(), 20);
+            found.push_back(o);
+        }
+        std::sort(found.begin(), found.end());
+        for (size_t i = 0; i < oids.size(); ++i) hits[i] = std::binary_search(found.begin(), found.end(), oids[i]);
+
+        return hits;
+    }).then(this, [this, gen](std::vector<char> hits) { applyHits(gen, std::move(hits)); });
 }

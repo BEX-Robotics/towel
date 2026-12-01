@@ -28,6 +28,7 @@ public:
 
 signals:
     void openFile(const QVariantMap &file, const QString &mode); // mode: "unstaged" | "staged"
+    void fileMenu(const QVariantMap &file, const QPoint &globalPos);
     void stage(const QStringList &paths);
     void unstage(const QStringList &paths);
     void stageAll();

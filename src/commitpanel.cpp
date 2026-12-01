@@ -129,6 +129,7 @@ CommitPanel::CommitPanel(QWidget *parent) : QWidget(parent) {
     m_draftTimer->setInterval(400);
     connect(m_draftTimer, &QTimer::timeout, this, &CommitPanel::saveDraft);
 
+    for (FileList *l : {m_unstaged, m_staged}) connect(l, &FileList::menuRequested, this, &CommitPanel::fileMenu);
     connect(m_unstaged, &FileList::fileClicked, this, [this](const QVariantMap &f) { emit openFile(f, QStringLiteral("unstaged")); });
     connect(m_staged, &FileList::fileClicked, this, [this](const QVariantMap &f) { emit openFile(f, QStringLiteral("staged")); });
     connect(m_unstaged, &FileList::actionClicked, this, [this](const QVariantMap &f) { emit stage(pathsOf(f)); });
