@@ -71,7 +71,8 @@ SideList::SideList(QWidget *parent) : QAbstractScrollArea(parent) {
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 }
 
-void SideList::setData(const QVariantList &branches, const QVariantList &tags, const QVariantList &stashes) {
+void SideList::setData(const QVariantList &branches, const QVariantList &tags, const QVariantList &stashes, const GraphFilter &graph) {
+    m_graphFilter = graph;
     m_branches = branches;
     m_tags = tags;
     m_stashes = stashes;
@@ -100,6 +101,9 @@ void SideList::rebuild() {
             e.id = m.value("id").toString();
             e.kind = m.value("kind").toString();
             e.current = m.value("current").toBool();
+            e.ref = m.value("ref").toString();
+            e.hidden = !e.current && !e.ref.isEmpty() && !m_graphFilter.shows(e.ref); // HEAD's branch is always drawn
+            e.solo = m_graphFilter.solo.contains(e.ref);
             e.ahead = m.value("ahead").toInt();
             e.behind = m.value("behind").toInt();
             e.index = m.value("index").toInt();
@@ -172,37 +176,51 @@ void SideList::paintEvent(QPaintEvent *) {
                                      : e.kind == QLatin1String("remote") ? theme::Icon::Cloud
                                      : e.kind == QLatin1String("tag")    ? theme::Icon::Tag
                                                                          : theme::Icon::Stash;
-            p.setOpacity(0.7);
+            const qreal rowAlpha = e.hidden ? 0.4 : 1.0; // left out of the graph
+            p.setOpacity(0.7 * rowAlpha);
             theme::paintIcon(&p, icon, QRectF(16, y + (h - 14) / 2.0, 14, 14), theme::text);
-            p.setOpacity(1);
-            QString badges;
-            int bw = 0;
-            p.setFont(theme::uiFont(11));
-            if (e.ahead) {
-                const QString t = QStringLiteral("↑%1").arg(e.ahead);
-                p.setPen(theme::green);
-                bw += QFontMetrics(p.font()).horizontalAdvance(t) + 4;
-                p.drawText(QRect(w - 12 - bw, y, bw, h), Qt::AlignVCenter | Qt::AlignLeft, t);
-            }
-            if (e.behind) {
-                const QString t = QStringLiteral("↓%1").arg(e.behind);
-                p.setPen(theme::yellow);
-                const int tw = QFontMetrics(p.font()).horizontalAdvance(t) + 4;
-                bw += tw;
-                p.drawText(QRect(w - 12 - bw, y, tw, h), Qt::AlignVCenter | Qt::AlignLeft, t);
-            }
+            p.setOpacity(rowAlpha);
+            const int bw = paintBadges(p, e, y, h);
             const QFont f = theme::uiFont(13, e.current);
             p.setFont(f);
             p.setPen(e.current ? QColor(Qt::white) : theme::text);
             const int avail = w - 38 - 12 - bw;
             p.drawText(QRect(38, y, avail, h), Qt::AlignVCenter, QFontMetrics(f).elidedText(e.name, Qt::ElideMiddle, avail));
+            p.setOpacity(1);
         }
         y += h;
     }
 }
 
+// Right-aligned on a branch row: "solo", commits ahead, commits behind. Returns their width.
+int SideList::paintBadges(QPainter &p, const Entry &e, int y, int h) const {
+    int bw = 0;
+    const int w = viewport()->width();
+    p.setFont(theme::uiFont(11));
+    if (e.solo) {
+        p.setPen(theme::accent);
+        bw += QFontMetrics(p.font()).horizontalAdvance(QStringLiteral("solo")) + 6;
+        p.drawText(QRect(w - 12 - bw, y, bw, h), Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("solo"));
+    }
+    if (e.ahead) {
+        const QString t = QStringLiteral("↑%1").arg(e.ahead);
+        p.setPen(theme::green);
+        bw += QFontMetrics(p.font()).horizontalAdvance(t) + 4;
+        p.drawText(QRect(w - 12 - bw, y, bw, h), Qt::AlignVCenter | Qt::AlignLeft, t);
+    }
+    if (e.behind) {
+        const QString t = QStringLiteral("↓%1").arg(e.behind);
+        p.setPen(theme::yellow);
+        const int tw = QFontMetrics(p.font()).horizontalAdvance(t) + 4;
+        bw += tw;
+        p.drawText(QRect(w - 12 - bw, y, tw, h), Qt::AlignVCenter | Qt::AlignLeft, t);
+    }
+
+    return bw;
+}
+
 QVariantMap SideList::Entry::map() const {
-    return {{"kind", kind}, {"name", name}, {"id", id}, {"index", index}, {"current", current}};
+    return {{"kind", kind}, {"name", name}, {"id", id}, {"index", index}, {"current", current}, {"hidden", hidden}, {"solo", solo}, {"ref", ref}};
 }
 
 void SideList::contextMenuEvent(QContextMenuEvent *ev) {
@@ -259,9 +277,21 @@ Sidebar::Sidebar(QWidget *parent) : QWidget(parent) {
     wrap->setContentsMargins(10, 0, 10, 0);
     wrap->addWidget(m_filter);
     l->addLayout(wrap);
+    m_note = new QLabel(this);
+    m_note->setFont(theme::uiFont(11));
+    m_note->setContentsMargins(theme::z(14), 0, theme::z(10), 0);
+    m_note->setStyleSheet(QStringLiteral("color:%1").arg(theme::dim.name()));
+    m_note->hide();
+    connect(m_note, &QLabel::linkActivated, this, &Sidebar::showAllBranches);
+    l->addWidget(m_note);
     m_list = new SideList(this);
     l->addWidget(m_list, 1);
     connect(m_filter, &QLineEdit::textChanged, m_list, &SideList::setFilter);
+}
+
+void Sidebar::setGraphNote(const QString &note) {
+    m_note->setText(note + QStringLiteral(" · <a href='all' style='color:%1;text-decoration:none'>show all</a>").arg(theme::accent.name()));
+    m_note->setVisible(!note.isEmpty());
 }
 
 // ---------- FileList ----------

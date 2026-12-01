@@ -47,6 +47,14 @@ public:
     void checkChanged();
     void watchGitDir(); // inotify on .git so commits/pushes from elsewhere show up while in the background
     void loadDetails(const QString &id);
+
+    // Branches left out of the graph, or the only ones drawn (solo); kept per repository.
+    // Refs are full names ("refs/heads/x"). Each change saves and reloads.
+    const GraphFilter &graphFilter() const { return m_filter; }
+    void setRefHidden(const QString &ref, bool hidden);
+    void setRefSolo(const QString &ref, bool solo);
+    void clearGraphFilter();
+
     void loadDiff(const QString &id, const QString &path, const QString &oldPath, bool full);
     void loadBlame(const QString &id, const QString &path); // shown as the diff
     void clearDiff();
@@ -129,6 +137,8 @@ signals:
 
 private:
     void loadDoc(std::function<DiffData()> load);
+    void saveGraphFilter(const GraphFilter &f);
+    GraphFilter m_filter = {};
     explicit Repo(QObject *parent = nullptr);
 
     void rebaseThenPush(const QString &tracking, int depth, const QString &fingerprint, bool only);

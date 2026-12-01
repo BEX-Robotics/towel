@@ -365,7 +365,46 @@ QString fingerprint(const QString &root) {
     return fingerprintOf(r);
 }
 
-LoadResult loadRepo(const QString &start) {
+namespace {
+
+// Starts the history walk at the branches the filter shows. Without a filter
+// that is every branch, remote branch and tag; hiding is done by not pushing
+// a ref rather than git_revwalk_hide, which would also drop the history it
+// shares with the branches still shown.
+void pushRefs(git_revwalk *walk, git_repository *repo, const GraphFilter &filter) {
+    if (!filter.active()) {
+        for (const char *g : {"refs/heads", "refs/remotes", "refs/tags"}) git_revwalk_push_glob(walk, g);
+        return;
+    }
+
+    // tags are left out too: a release tag would otherwise keep a hidden branch's history drawn
+    for (const char *g : {"refs/heads/*", "refs/remotes/*"}) {
+        GRefIter it;
+        if (git_reference_iterator_glob_new(it.out(), repo, g)) continue;
+        const char *name = nullptr;
+        while (!git_reference_next_name(&name, it))
+            if (!(!std::strncmp(name, "refs/remotes/", 13) && QByteArray(name).endsWith("/HEAD")) && filter.shows(u8(name)))
+                git_revwalk_push_ref(walk, name); // origin/HEAD is origin/main again
+    }
+}
+
+// The saved filter for this repository, without the names of refs that are
+// gone (deleted, renamed): a solo with nothing left in it is no solo.
+GraphFilter currentFilter(git_repository *repo, const QString &root, const std::function<GraphFilter(const QString &root)> &filterFor) {
+    if (!filterFor) return {};
+    GraphFilter f = filterFor(root);
+    for (QStringList *list : {&f.hidden, &f.solo})
+        list->erase(std::remove_if(list->begin(), list->end(), [repo](const QString &ref) {
+            GRef r;
+            return git_reference_lookup(r.out(), repo, ref.toUtf8().constData()) != 0;
+        }), list->end());
+
+    return f;
+}
+
+} // namespace
+
+LoadResult loadRepo(const QString &start, const std::function<GraphFilter(const QString &root)> &filterFor) {
     LoadResult res = {};
     GRepo repo;
     if (git_repository_open_ext(repo.out(), start.toUtf8().constData(), 0, nullptr) != 0) {
@@ -376,6 +415,7 @@ LoadResult loadRepo(const QString &start) {
     res.root = u8(wd ? wd : git_repository_path(repo));
     if (res.root.size() > 1 && res.root.endsWith(QLatin1Char('/'))) res.root.chop(1);
     res.name = QFileInfo(res.root).fileName();
+    res.filter = currentFilter(repo, res.root, filterFor);
 
     // HEAD
     GRef head;
@@ -470,7 +510,7 @@ LoadResult loadRepo(const QString &start) {
     GWalk walk;
     if (git_revwalk_new(walk.out(), repo) == 0) {
         git_revwalk_sorting(walk, GIT_SORT_TOPOLOGICAL | GIT_SORT_TIME);
-        for (const char *g : {"refs/heads", "refs/remotes", "refs/tags"}) git_revwalk_push_glob(walk, g);
+        pushRefs(walk, repo, res.filter);
         if (headValid) git_revwalk_push_head(walk);
 
         git_oid oid;
@@ -526,6 +566,7 @@ LoadResult loadRepo(const QString &start) {
                     {"kind", bt == GIT_BRANCH_LOCAL ? "local" : "remote"},
                     {"id", id},
                     {"current", git_branch_is_head(r) == 1},
+                    {"ref", u8(git_reference_name(r))},
                     {"ahead", 0},
                     {"behind", 0}};
                 if (bt == GIT_BRANCH_LOCAL) {
