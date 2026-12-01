@@ -17,6 +17,7 @@ class QSplitter;
 class QStackedWidget;
 class Cloner;
 class CommitView;
+class ConflictView;
 class DiffView;
 class DetailsPanel;
 class Sidebar;
@@ -111,6 +112,7 @@ private:
     void onRepoError();
     void addRepoTabs(QWidget *bar, QHBoxLayout *h);
     RepoTabs *m_tabs = 0;
+    ConflictView *m_conflict = 0;
     QHash<QString, QString> m_tabSelection; // repository path -> the commit selected there
     void cloneDialog();
     void onCloned(bool ok, const QString &dirOrError);

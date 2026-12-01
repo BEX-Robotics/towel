@@ -36,6 +36,7 @@ signals:
     void commit(const QString &message, bool amend);
     void amendToggled(bool on);
     void stashRequested();
+    void resolveConflict(const QString &path);
 
 private:
     void updateButton();

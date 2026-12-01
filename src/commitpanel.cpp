@@ -12,6 +12,7 @@
 #include <QScrollArea>
 #include <QSettings>
 #include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
 
 namespace {
@@ -77,6 +78,8 @@ CommitPanel::CommitPanel(QWidget *parent) : QWidget(parent) {
     m_conflicts->setWordWrap(true);
     m_conflicts->setContentsMargins(16, 4, 16, 4);
     m_conflicts->hide();
+    m_conflicts->setTextFormat(Qt::RichText);
+    connect(m_conflicts, &QLabel::linkActivated, this, [this](const QString &link) { emit resolveConflict(QUrl::fromPercentEncoding(link.toUtf8())); });
     v->addWidget(m_conflicts);
 
     // message editor
@@ -165,7 +168,10 @@ void CommitPanel::setStatus(const QVariantMap &status) {
     QStringList names;
     for (const QVariant &c : conflicted) names << c.toMap().value("path").toString();
     m_conflicts->setVisible(!names.isEmpty());
-    m_conflicts->setText(QStringLiteral("Conflicts (resolve in your editor, then stage): ") + names.join(QStringLiteral(", ")));
+    QStringList links;
+    for (const QString &n : names)
+        links << QStringLiteral("<a href='%1' style='color:%2'>%3</a>").arg(QString::fromLatin1(QUrl::toPercentEncoding(n)), theme::accent.name(), n.toHtmlEscaped());
+    m_conflicts->setText(QStringLiteral("Conflicts, click one to resolve: ") + links.join(QStringLiteral(", ")));
     updateButton();
 }
 
