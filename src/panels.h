@@ -30,7 +30,10 @@ class SideList : public QAbstractScrollArea {
     Q_OBJECT
 public:
     explicit SideList(QWidget *parent = nullptr);
-    void setData(const QVariantList &branches, const QVariantList &tags, const QVariantList &stashes, const GraphFilter &graph);
+    struct Lists {
+        QVariantList branches, tags, stashes, worktrees;
+    };
+    void setData(const Lists &lists, const GraphFilter &graph);
     void setFilter(const QString &f);
 
 signals:
@@ -55,7 +58,7 @@ private:
         bool header = false;
         QString key, label, name, id, kind;
         int count = 0, ahead = 0, behind = 0, index = 0;
-        bool current = false, hidden = false, solo = false; // hidden: not drawn in the graph
+        bool current = false, hidden = false, solo = false, missing = false; // hidden: not drawn in the graph; missing: a worktree's folder is gone
         QString ref;
         QVariantMap map() const;
     };
@@ -64,7 +67,7 @@ private:
     int paintBadges(QPainter &p, const Entry &e, int y, int h) const;
     GraphFilter m_graphFilter = {};
 
-    QVariantList m_branches, m_tags, m_stashes;
+    Lists m_lists = {};
     QString m_filter;
     QSet<QString> m_collapsed{QStringLiteral("tag")};
     std::vector<Entry> m_entries;

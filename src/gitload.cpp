@@ -402,6 +402,47 @@ GraphFilter currentFilter(git_repository *repo, const QString &root, const std::
     return f;
 }
 
+// One worktree as the sidebar lists it: its folder, the branch it has out.
+QVariantMap worktreeEntry(const QString &path, const QString &root, git_repository *wtRepo) {
+    QString branch = QStringLiteral("detached");
+    GRef head;
+    if (!wtRepo)
+        branch = QStringLiteral("missing");
+    else if (!git_repository_head(head.out(), wtRepo) && git_reference_is_branch(head))
+        branch = u8(git_reference_shorthand(head));
+    return {{"kind", "worktree"}, {"name", QDir(path).dirName() + QStringLiteral("  ·  ") + branch}, {"id", path}, {"current", path == root},
+        {"missing", !wtRepo}};
+}
+
+// The main working tree and every linked one (git worktree add); empty when
+// there are no linked ones, so the sidebar shows no section for them.
+QVariantList worktreeList(git_repository *repo, const QString &root) {
+    git_strarray names = {};
+    if (git_worktree_list(&names, repo) || !names.count) {
+        git_strarray_dispose(&names);
+        return {};
+    }
+    // the main working tree: its git folder is the common one, which need not sit at <tree>/.git
+    // (a submodule's lives in the superproject, --separate-git-dir puts it anywhere)
+    GRepo mainRepo;
+    const QString common = QDir::cleanPath(u8(git_repository_commondir(repo)));
+    git_repository_open(mainRepo.out(), common.toUtf8().constData());
+    const char *mainTree = mainRepo ? git_repository_workdir(mainRepo) : 0;
+    const QString main = mainTree ? QDir::cleanPath(u8(mainTree)) : common;
+    QVariantList out{worktreeEntry(main, root, mainRepo)};
+    for (size_t i = 0; i < names.count; ++i) {
+        GPtr<git_worktree, git_worktree_free> wt;
+        if (git_worktree_lookup(wt.out(), repo, names.strings[i])) continue;
+        const QString path = QDir::cleanPath(u8(git_worktree_path(wt)));
+        GRepo wtRepo;
+        const bool ok = !git_worktree_validate(wt) && !git_repository_open_from_worktree(wtRepo.out(), wt);
+        out << worktreeEntry(path, root, ok ? wtRepo.get() : 0);
+    }
+    git_strarray_dispose(&names);
+
+    return out;
+}
+
 } // namespace
 
 LoadResult loadRepo(const QString &start, const std::function<GraphFilter(const QString &root)> &filterFor) {
@@ -631,8 +672,9 @@ LoadResult loadRepo(const QString &start, const std::function<GraphFilter(const 
             return 0;
         },
         &res.stashes);
-
+    res.worktrees = worktreeList(repo, res.root);
     res.fingerprint = fingerprintOf(repo);
+
     return res;
 }
 

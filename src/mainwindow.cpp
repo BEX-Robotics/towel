@@ -215,6 +215,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
     connect(m_sidebar->list(), &SideList::activated, this, [this](const QVariantMap &e) {
         const QString k = e.value("kind").toString();
         if (k == QLatin1String("local") || k == QLatin1String("remote")) checkout(e);
+        if (k == QLatin1String("worktree") && !e.value("current").toBool() && !e.value("missing").toBool()) openRepo(e.value("id").toString());
     });
     connect(m_repo, &Repo::undoChanged, this, &MainWindow::updateUndo);
     updateUndo();
@@ -529,7 +530,7 @@ void MainWindow::onLoaded() {
         }
     }
     updateBranchChip();
-    m_sidebar->list()->setData(m_repo->branches(), m_repo->tags(), m_repo->stashes(), m_repo->graphFilter());
+    m_sidebar->list()->setData({m_repo->branches(), m_repo->tags(), m_repo->stashes(), m_repo->worktrees()}, m_repo->graphFilter());
     m_sidebar->setGraphNote(graphNote());
     if (m_openFile.isEmpty()) m_center->setCurrentWidget(m_commits);
     int i = m_selectedID.isEmpty() ? -1 : m_repo->commits()->indexOf(m_selectedID);
@@ -881,6 +882,52 @@ void MainWindow::addPushActions(QMenu *menu, const QString &id) {
     menu->addAction(QStringLiteral("Push only this commit"), this, [this, id] { m_repo->pushPart(id, true); });
 }
 
+// A linked working tree (git worktree): open it in a tab, remove it, or prune
+// the record of one whose folder is gone.
+void MainWindow::worktreeActions(QMenu &menu, const QVariantMap &e) {
+    const QString path = e.value("id").toString();
+    if (e.value("missing").toBool()) {
+        menu.addAction(QStringLiteral("Forget worktrees whose folder is gone"), this, [this] { gitThen(QStringLiteral("Prune worktrees"), {QStringLiteral("worktree"), QStringLiteral("prune")}); });
+        return;
+    }
+    if (!e.value("current").toBool()) menu.addAction(QStringLiteral("Open in a tab"), this, [this, path] { openRepo(path); });
+    menu.addAction(QStringLiteral("Copy path"), this, [this, path] { m_repo->copy(QDir::toNativeSeparators(path)); });
+    if (e.value("current").toBool()) return;
+    menu.addSeparator();
+    menu.addAction(QStringLiteral("Remove…"), this, [this, path] {
+        if (QMessageBox::question(this, QStringLiteral("Remove worktree"), QStringLiteral("Delete the folder %1? Its branch stays.").arg(QDir::toNativeSeparators(path))) != QMessageBox::Yes) return;
+        gitThen(QStringLiteral("Remove worktree"), {QStringLiteral("worktree"), QStringLiteral("remove"), QStringLiteral("--"), path}, QStringLiteral("--force"),
+            QStringLiteral("It has changes that are not committed, or files git doesn't track. Delete them too?"),
+            {QStringLiteral("worktree"), QStringLiteral("remove"), QStringLiteral("--force"), QStringLiteral("--"), path});
+    });
+}
+
+// A second working tree for a branch, in a folder beside this one, opened in
+// a tab: work on two branches at once without stashing.
+void MainWindow::addWorktree(const QVariantMap &branch) {
+    const bool remote = branch.value("kind").toString() == QLatin1String("remote");
+    const QString name = branch.value("name").toString(), local = remote ? name.section(QLatin1Char('/'), 1) : name;
+    QString folder = QFileInfo(m_repo->path()).absolutePath() + QLatin1Char('/') + QFileInfo(m_repo->path()).fileName() + QLatin1Char('-') + QString(local).replace(QLatin1Char('/'), QLatin1Char('-'));
+    bool ok = false;
+    folder = QInputDialog::getText(this, QStringLiteral("New worktree"), QStringLiteral("Folder for %1:").arg(local), QLineEdit::Normal, QDir::toNativeSeparators(folder), &ok).trimmed();
+    if (!ok || folder.isEmpty() || m_repo->opRunning()) return;
+    folder = QDir::fromNativeSeparators(folder);
+    if (folder == QLatin1String("~") || folder.startsWith(QLatin1String("~/"))) folder = QDir::homePath() + folder.mid(1);
+    folder = QDir::cleanPath(QDir(m_repo->path()).absoluteFilePath(folder)); // what git creates is what opens
+    bool localExists = !remote;
+    for (const QVariant &v : m_repo->branches())
+        localExists = localExists || (v.toMap().value("kind") == QLatin1String("local") && v.toMap().value("name") == local);
+    QStringList args{QStringLiteral("worktree"), QStringLiteral("add")};
+    if (!localExists) args << QStringLiteral("--track") << QStringLiteral("-b") << local; // a local branch following the remote one
+    args << QStringLiteral("--") << folder << (localExists ? local : name);
+    auto *once = new QObject(this);
+    connect(m_repo, &Repo::opFinished, once, [this, once, folder](bool done) {
+        once->deleteLater();
+        if (done) openRepo(folder);
+    });
+    m_repo->run(QStringLiteral("New worktree ") + local, args);
+}
+
 // Hide a branch from the graph or draw it alone. The checked-out branch always
 // stays, since the graph starts from HEAD.
 void MainWindow::addGraphFilterActions(QMenu &menu, const QVariantMap &e) {
@@ -914,6 +961,7 @@ void MainWindow::refMenu(const QVariantMap &e, const QPoint &pos) {
                 menu.addAction(QStringLiteral("Delete…"), this, [this, name] { deleteBranch(name); });
             }
         }
+        if (!e.value("current").toBool()) menu.addAction(QStringLiteral("Check out in a new worktree…"), this, [this, e] { addWorktree(e); });
         addGraphFilterActions(menu, e);
     } else if (kind == QLatin1String("tag")) {
         menu.addAction(QStringLiteral("Checkout (detached)"), this, [this, id] { checkout({{"kind", "commit"}, {"id", id}}); });
@@ -921,6 +969,8 @@ void MainWindow::refMenu(const QVariantMap &e, const QPoint &pos) {
             if (QMessageBox::question(this, QStringLiteral("Delete tag"), QStringLiteral("Delete the local tag \"%1\"?").arg(name)) == QMessageBox::Yes)
                 gitThen(QStringLiteral("Delete tag ") + name, {QStringLiteral("tag"), QStringLiteral("-d"), name});
         });
+    } else if (kind == QLatin1String("worktree")) {
+        worktreeActions(menu, e);
     } else if (kind == QLatin1String("stash")) {
         const QString ref = QStringLiteral("stash@{%1}").arg(e.value("index").toInt());
         menu.addAction(QStringLiteral("Pop (apply and drop)"), this, [this, ref] { gitThen(QStringLiteral("Pop stash"), {QStringLiteral("stash"), QStringLiteral("pop"), ref}); });
