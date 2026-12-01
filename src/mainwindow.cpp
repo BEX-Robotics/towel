@@ -2,6 +2,7 @@
 #include "commitmodel.h"
 #include "commitpanel.h"
 #include "commitview.h"
+#include "conflictview.h"
 #include "diffview.h"
 #include "panels.h"
 #include "rebaseview.h"
@@ -155,6 +156,13 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
     m_center->addWidget(m_empty);
     m_rebase = new RebaseView(m_center);
     m_center->addWidget(m_rebase);
+    m_conflict = new ConflictView(m_center);
+    m_center->addWidget(m_conflict);
+    connect(m_conflict, &ConflictView::closeRequested, this, [this] { m_center->setCurrentWidget(m_commits); });
+    connect(m_conflict, &ConflictView::resolved, this, [this](const QString &root, const QString &path) {
+        if (root == m_repo->path()) m_repo->stage({path}); // git add marks it resolved; never in another repository
+        if (m_center->currentWidget() == m_conflict && m_conflict->path() == path) m_center->setCurrentWidget(m_commits);
+    });
     connect(m_rebase, &RebaseView::cancel, this, [this] {
         m_center->setCurrentWidget(m_commits);
         m_commits->setFocus();
@@ -210,6 +218,11 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
     connect(m_repo, &Repo::opChanged, this, &MainWindow::updateOp);
     connect(m_commits, &CommitView::menuRequested, this, &MainWindow::commitMenu);
     connect(m_commitPanel, &CommitPanel::stashRequested, this, &MainWindow::stashChanges);
+    connect(m_commitPanel, &CommitPanel::resolveConflict, this, [this](const QString &path) {
+        closeDiff();
+        m_conflict->open(m_repo->path(), path);
+        m_center->setCurrentWidget(m_conflict);
+    });
     connect(m_sidebar->list(), &SideList::menuRequested, this, &MainWindow::refMenu);
     connect(m_sidebar, &Sidebar::showAllBranches, m_repo, &Repo::clearGraphFilter);
     connect(m_sidebar->list(), &SideList::activated, this, [this](const QVariantMap &e) {
@@ -1082,6 +1095,7 @@ void MainWindow::switchRepo(const QString &path) {
         return;
     }
     if (!m_repo->openingOther()) m_tabSelection.insert(m_repo->path(), m_selectedID); // what is shown, not a switch still loading
+    if (m_center->currentWidget() == m_conflict) m_center->setCurrentWidget(m_commits); // a resolver belongs to its repository
     m_selectedID = m_tabSelection.value(path);
     m_compareWith.clear();
     closeDiff();
@@ -1255,6 +1269,12 @@ void MainWindow::demoStep(const QString &step) {
         openRepo(arg);
     else if (step.startsWith(QLatin1String("tab:")))
         switchRepo(m_tabs->pathAt(arg.toInt()));
+    else if (step.startsWith(QLatin1String("resolve:"))) // resolve:path opens the resolver, side:n:c picks (0 ours, 1 theirs, 2 both)
+        emit m_commitPanel->resolveConflict(arg);
+    else if (step.startsWith(QLatin1String("side:")))
+        m_conflict->chooseConflict(arg.section(QLatin1Char(':'), 0, 0).toInt(), arg.section(QLatin1Char(':'), 1).toInt());
+    else if (step == QLatin1String("savec"))
+        m_conflict->saveNow();
     else if (step.startsWith(QLatin1String("blame:"))) showBlame({{"path", arg}}, shownID().section(QStringLiteral(".."), -1));
     else if (step.startsWith(QLatin1String("pick:")))
         gitThen(QStringLiteral("Cherry-pick"), {QStringLiteral("cherry-pick"), arg}, {}, {}, {}, QStringLiteral("cherry-pick"));
