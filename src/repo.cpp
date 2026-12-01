@@ -3,6 +3,7 @@
 #include "gitutil.h"
 
 #include <QClipboard>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
@@ -11,6 +12,7 @@
 #include <QLocale>
 #include <QMutex>
 #include <QProcess>
+#include <QSettings>
 #include <QUrl>
 #include <QtConcurrent/QtConcurrentRun>
 #ifdef __GLIBC__
@@ -19,6 +21,19 @@
 #endif
 
 namespace {
+
+// QSettings group for one repository's graph filter: its path, hashed, so slashes don't nest groups.
+QString graphFilterKey(const QString &root) {
+    return QStringLiteral("graphFilter/") + QString::fromLatin1(QCryptographicHash::hash(root.toUtf8(), QCryptographicHash::Sha1).toHex().left(16));
+}
+
+// Read on the loading worker: QSettings instances are safe per thread.
+GraphFilter savedGraphFilter(const QString &root) {
+    QSettings s;
+    s.beginGroup(graphFilterKey(root));
+    return {s.value("hidden").toStringList(), s.value("solo").toStringList()};
+}
+
 QMutex g_pathMutex;
 QString g_path;
 Repo *g_instance = nullptr;
@@ -233,7 +248,7 @@ void Repo::open(const QString &pathOrURL) {
     const quint64 gen = ++m_loadGen;
     m_loading = true;
     emit loadingChanged();
-    QtConcurrent::run([p] { return gitload::loadRepo(p); }).then(this, [this, gen](LoadResult res) {
+    QtConcurrent::run([p] { return gitload::loadRepo(p, savedGraphFilter); }).then(this, [this, gen](LoadResult res) {
         if (gen != m_loadGen) return;
         m_loading = false;
         emit loadingChanged();
@@ -258,6 +273,7 @@ void Repo::open(const QString &pathOrURL) {
         }
         const bool switched = res.root != m_path;
         m_path = res.root;
+        m_filter = res.filter;
         m_name = res.name;
         if (switched) watchGitDir();
         m_head = res.head;
@@ -283,6 +299,32 @@ void Repo::open(const QString &pathOrURL) {
         }
         emit loadedChanged();
     });
+}
+
+void Repo::setRefHidden(const QString &ref, bool hidden) {
+    GraphFilter f = m_filter;
+    f.hidden.removeAll(ref);
+    if (hidden) f.hidden << ref;
+    saveGraphFilter(f);
+}
+
+void Repo::setRefSolo(const QString &ref, bool solo) {
+    GraphFilter f = m_filter;
+    f.solo.removeAll(ref);
+    if (solo) f.solo << ref;
+    saveGraphFilter(f);
+}
+
+void Repo::clearGraphFilter() { saveGraphFilter({}); }
+
+void Repo::saveGraphFilter(const GraphFilter &f) {
+    QSettings s;
+    s.beginGroup(graphFilterKey(m_path));
+    s.setValue("hidden", f.hidden);
+    s.setValue("solo", f.solo);
+    s.endGroup();
+    m_filter = f; // a second change before the reload lands builds on this one
+    refresh();    // the load reads it back and redraws
 }
 
 void Repo::refresh() {

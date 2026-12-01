@@ -53,6 +53,14 @@ struct CommitRow {
     }
 };
 
+// Which branches the graph draws: all but `hidden`, or with `solo` set only
+// those (and HEAD). Full ref names, "refs/heads/x", "refs/remotes/origin/x".
+struct GraphFilter {
+    QStringList hidden, solo;
+    bool active() const { return !hidden.isEmpty() || !solo.isEmpty(); }
+    bool shows(const QString &ref) const { return solo.isEmpty() ? !hidden.contains(ref) : solo.contains(ref); }
+};
+
 struct LoadResult {
     QString error;
     QString root, name, head;
@@ -67,6 +75,7 @@ struct LoadResult {
     QString fingerprint;
     QString currentBranch, upstream;
     int ahead = 0, behind = 0;
+    GraphFilter filter = {}; // the one this load drew with
 };
 
 struct DLine {

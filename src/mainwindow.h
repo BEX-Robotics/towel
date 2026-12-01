@@ -8,6 +8,7 @@ enum class Icon;
 
 class QHBoxLayout;
 class QLabel;
+class QMenu;
 class QLineEdit;
 class QPushButton;
 class QPlainTextEdit;
@@ -98,6 +99,8 @@ private:
     void fileMenu(const QVariantMap &file, const QPoint &globalPos, const QString &id);
     void showBlame(const QVariantMap &file, const QString &id);
     void jumpTo(const QString &id);
+    void addGraphFilterActions(QMenu &menu, const QVariantMap &e);
+    QString graphNote() const;
     void openRepo(const QString &dir);
     void cloneDialog();
     void onCloned(bool ok, const QString &dirOrError);

@@ -215,6 +215,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
     connect(m_commits, &CommitView::menuRequested, this, &MainWindow::commitMenu);
     connect(m_commitPanel, &CommitPanel::stashRequested, this, &MainWindow::stashChanges);
     connect(m_sidebar->list(), &SideList::menuRequested, this, &MainWindow::refMenu);
+    connect(m_sidebar, &Sidebar::showAllBranches, m_repo, &Repo::clearGraphFilter);
     connect(m_sidebar->list(), &SideList::activated, this, [this](const QVariantMap &e) {
         const QString k = e.value("kind").toString();
         if (k == QLatin1String("local") || k == QLatin1String("remote")) checkout(e);
@@ -525,7 +526,8 @@ void MainWindow::onLoaded() {
         }
     }
     updateBranchChip();
-    m_sidebar->list()->setData(m_repo->branches(), m_repo->tags(), m_repo->stashes());
+    m_sidebar->list()->setData(m_repo->branches(), m_repo->tags(), m_repo->stashes(), m_repo->graphFilter());
+    m_sidebar->setGraphNote(graphNote());
     if (m_openFile.isEmpty()) m_center->setCurrentWidget(m_commits);
     int i = m_selectedID.isEmpty() ? -1 : m_repo->commits()->indexOf(m_selectedID);
     if (i < 0) i = 0;
@@ -565,6 +567,14 @@ void MainWindow::onCurrentChanged(int row) {
         m_right->setCurrentWidget(m_details);
         m_detailsTimer->start();
     }
+}
+
+// What the sidebar says while the graph leaves branches out.
+QString MainWindow::graphNote() const {
+    const GraphFilter &f = m_repo->graphFilter();
+    if (!f.solo.isEmpty()) return f.solo.size() == 1 ? QStringLiteral("1 branch soloed") : QStringLiteral("%1 branches soloed").arg(f.solo.size());
+    if (!f.hidden.isEmpty()) return f.hidden.size() == 1 ? QStringLiteral("1 branch hidden") : QStringLiteral("%1 branches hidden").arg(f.hidden.size());
+    return {};
 }
 
 // A parent chip or a blamed line: select that commit.
@@ -868,6 +878,22 @@ void MainWindow::addPushActions(QMenu *menu, const QString &id) {
     menu->addAction(QStringLiteral("Push only this commit"), this, [this, id] { m_repo->pushPart(id, true); });
 }
 
+// Hide a branch from the graph or draw it alone. The checked-out branch always
+// stays, since the graph starts from HEAD.
+void MainWindow::addGraphFilterActions(QMenu &menu, const QVariantMap &e) {
+    const QString ref = e.value("ref").toString();
+    const GraphFilter &f = m_repo->graphFilter();
+    menu.addSeparator();
+    if (!e.value("current").toBool() && f.solo.isEmpty()) {
+        const bool hidden = f.hidden.contains(ref);
+        menu.addAction(hidden ? QStringLiteral("Show in graph") : QStringLiteral("Hide from graph"), this, [this, ref, hidden] { m_repo->setRefHidden(ref, !hidden); });
+    }
+    const bool solo = f.solo.contains(ref);
+    menu.addAction(solo ? QStringLiteral("Stop soloing") : f.solo.isEmpty() ? QStringLiteral("Solo") : QStringLiteral("Solo this one too"), this,
+        [this, ref, solo] { m_repo->setRefSolo(ref, !solo); });
+    if (f.active()) menu.addAction(QStringLiteral("Show all branches"), m_repo, &Repo::clearGraphFilter);
+}
+
 void MainWindow::refMenu(const QVariantMap &e, const QPoint &pos) {
     const QString kind = e.value("kind").toString(), name = e.value("name").toString(), id = e.value("id").toString();
     QMenu menu(this);
@@ -885,6 +911,7 @@ void MainWindow::refMenu(const QVariantMap &e, const QPoint &pos) {
                 menu.addAction(QStringLiteral("Delete…"), this, [this, name] { deleteBranch(name); });
             }
         }
+        addGraphFilterActions(menu, e);
     } else if (kind == QLatin1String("tag")) {
         menu.addAction(QStringLiteral("Checkout (detached)"), this, [this, id] { checkout({{"kind", "commit"}, {"id", id}}); });
         menu.addAction(QStringLiteral("Delete tag…"), this, [this, name] {
@@ -1128,6 +1155,8 @@ void MainWindow::runDemo() {
             else if (step.startsWith(QLatin1String("pushto:"))) m_repo->pushPart(arg, false);
             else if (step.startsWith(QLatin1String("pushonly:"))) m_repo->pushPart(arg, true);
             else if (step.startsWith(QLatin1String("compare:"))) setCompare(arg); // full sha or WIP, as a Ctrl+click
+            else if (step.startsWith(QLatin1String("hide:")) || step.startsWith(QLatin1String("solo:"))) // hide:refs/heads/x
+                step.startsWith(QLatin1String("hide:")) ? m_repo->setRefHidden(arg, true) : m_repo->setRefSolo(arg, true);
             else if (step.startsWith(QLatin1String("blame:"))) showBlame({{"path", arg}}, shownID().section(QStringLiteral(".."), -1));
             else if (step.startsWith(QLatin1String("pick:")))
                 gitThen(QStringLiteral("Cherry-pick"), {QStringLiteral("cherry-pick"), arg}, {}, {}, {}, QStringLiteral("cherry-pick"));

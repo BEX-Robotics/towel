@@ -4,9 +4,11 @@
 #include "data.h"
 #include <QSet>
 #include <QVariantMap>
+#include <functional>
 
 namespace gitload {
-LoadResult loadRepo(const QString &start);
+// filterFor: the branches to draw, asked once the repository's root is known
+LoadResult loadRepo(const QString &start, const std::function<GraphFilter(const QString &root)> &filterFor = {});
 QString fingerprint(const QString &root);
 QVariantMap details(const QString &root, const QString &id);
 DiffData fileDiff(const QString &root, const QString &id, const QString &path, const QString &oldPath, bool full);

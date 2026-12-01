@@ -1,4 +1,5 @@
 #pragma once
+#include "data.h"
 #include <QAbstractScrollArea>
 #include <QScrollArea>
 #include <QSet>
@@ -29,7 +30,7 @@ class SideList : public QAbstractScrollArea {
     Q_OBJECT
 public:
     explicit SideList(QWidget *parent = nullptr);
-    void setData(const QVariantList &branches, const QVariantList &tags, const QVariantList &stashes);
+    void setData(const QVariantList &branches, const QVariantList &tags, const QVariantList &stashes, const GraphFilter &graph);
     void setFilter(const QString &f);
 
 signals:
@@ -54,11 +55,14 @@ private:
         bool header = false;
         QString key, label, name, id, kind;
         int count = 0, ahead = 0, behind = 0, index = 0;
-        bool current = false;
+        bool current = false, hidden = false, solo = false; // hidden: not drawn in the graph
+        QString ref;
         QVariantMap map() const;
     };
     void rebuild();
     int rowAt(int y) const;
+    int paintBadges(QPainter &p, const Entry &e, int y, int h) const;
+    GraphFilter m_graphFilter = {};
 
     QVariantList m_branches, m_tags, m_stashes;
     QString m_filter;
@@ -72,8 +76,13 @@ class Sidebar : public QWidget {
 public:
     explicit Sidebar(QWidget *parent = nullptr);
     SideList *list() const { return m_list; }
+    void setGraphNote(const QString &note); // "2 branches hidden"; empty hides it
+
+signals:
+    void showAllBranches();
 
 private:
+    QLabel *m_note;
     QLineEdit *m_filter;
     SideList *m_list;
 };
