@@ -28,6 +28,7 @@ public:
     QVariantList branches() const { return m_branches; }
     QVariantList tags() const { return m_tags; }
     QVariantList stashes() const { return m_stashes; }
+    QVariantList worktrees() const { return m_worktrees; }
     int lanes() const { return m_lanes; }
     bool isOpen() const { return !m_path.isEmpty(); }
     bool loading() const { return m_loading; }
@@ -182,7 +183,7 @@ private:
     QString m_path, m_name, m_head, m_upstream, m_fingerprint, m_branch;
     bool m_detached = false;
     int m_ahead = 0, m_behind = 0, m_lanes = 1;
-    QVariantList m_branches, m_tags, m_stashes;
+    QVariantList m_branches, m_tags, m_stashes, m_worktrees;
     bool m_loading = false;
     QString m_error;
     QVariantMap m_details;

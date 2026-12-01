@@ -71,11 +71,9 @@ SideList::SideList(QWidget *parent) : QAbstractScrollArea(parent) {
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 }
 
-void SideList::setData(const QVariantList &branches, const QVariantList &tags, const QVariantList &stashes, const GraphFilter &graph) {
+void SideList::setData(const Lists &lists, const GraphFilter &graph) {
     m_graphFilter = graph;
-    m_branches = branches;
-    m_tags = tags;
-    m_stashes = stashes;
+    m_lists = lists;
     rebuild();
 }
 
@@ -107,6 +105,7 @@ void SideList::rebuild() {
             e.ahead = m.value("ahead").toInt();
             e.behind = m.value("behind").toInt();
             e.index = m.value("index").toInt();
+            e.missing = m.value("missing").toBool();
             shown.push_back(e);
         }
         if (total == 0) return;
@@ -119,10 +118,11 @@ void SideList::rebuild() {
         if (m_collapsed.contains(key) && f.isEmpty()) return;
         m_entries.insert(m_entries.end(), shown.begin(), shown.end());
     };
-    add(QStringLiteral("local"), QStringLiteral("LOCAL"), m_branches, QStringLiteral("local"));
-    add(QStringLiteral("remote"), QStringLiteral("REMOTE"), m_branches, QStringLiteral("remote"));
-    add(QStringLiteral("tag"), QStringLiteral("TAGS"), m_tags, QString());
-    add(QStringLiteral("stash"), QStringLiteral("STASHES"), m_stashes, QString());
+    add(QStringLiteral("local"), QStringLiteral("LOCAL"), m_lists.branches, QStringLiteral("local"));
+    add(QStringLiteral("remote"), QStringLiteral("REMOTE"), m_lists.branches, QStringLiteral("remote"));
+    add(QStringLiteral("worktree"), QStringLiteral("WORKTREES"), m_lists.worktrees, QString());
+    add(QStringLiteral("tag"), QStringLiteral("TAGS"), m_lists.tags, QString());
+    add(QStringLiteral("stash"), QStringLiteral("STASHES"), m_lists.stashes, QString());
     int h = 0;
     for (const auto &e : m_entries) h += e.header ? sideHeaderHeight() : sideRowHeight();
     verticalScrollBar()->setPageStep(viewport()->height());
@@ -175,8 +175,9 @@ void SideList::paintEvent(QPaintEvent *) {
             const theme::Icon icon = e.kind == QLatin1String("local")    ? theme::Icon::Laptop
                                      : e.kind == QLatin1String("remote") ? theme::Icon::Cloud
                                      : e.kind == QLatin1String("tag")    ? theme::Icon::Tag
+                                     : e.kind == QLatin1String("worktree") ? theme::Icon::Branch
                                                                          : theme::Icon::Stash;
-            const qreal rowAlpha = e.hidden ? 0.4 : 1.0; // left out of the graph
+            const qreal rowAlpha = e.hidden || e.missing ? 0.4 : 1.0; // left out of the graph, or a worktree that is gone
             p.setOpacity(0.7 * rowAlpha);
             theme::paintIcon(&p, icon, QRectF(16, y + (h - 14) / 2.0, 14, 14), theme::text);
             p.setOpacity(rowAlpha);
@@ -220,7 +221,7 @@ int SideList::paintBadges(QPainter &p, const Entry &e, int y, int h) const {
 }
 
 QVariantMap SideList::Entry::map() const {
-    return {{"kind", kind}, {"name", name}, {"id", id}, {"index", index}, {"current", current}, {"hidden", hidden}, {"solo", solo}, {"ref", ref}};
+    return {{"kind", kind}, {"name", name}, {"id", id}, {"index", index}, {"current", current}, {"hidden", hidden}, {"solo", solo}, {"ref", ref}, {"missing", missing}};
 }
 
 void SideList::contextMenuEvent(QContextMenuEvent *ev) {

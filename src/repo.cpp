@@ -286,6 +286,7 @@ void Repo::open(const QString &pathOrURL) {
         m_branches = res.branches;
         m_tags = res.tags;
         m_stashes = res.stashes;
+        m_worktrees = res.worktrees;
         m_lanes = res.lanes;
         m_fingerprint = res.fingerprint;
         m_commits.setData(res.root, res);

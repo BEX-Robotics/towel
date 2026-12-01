@@ -71,7 +71,7 @@ struct LoadResult {
     QHash<int, QList<RefLabel>> refs; // row -> labels (sparse)
     int wipCount = 0;
     int lanes = 1;
-    QVariantList branches, tags, stashes;
+    QVariantList branches, tags, stashes, worktrees;
     QString fingerprint;
     QString currentBranch, upstream;
     int ahead = 0, behind = 0;
