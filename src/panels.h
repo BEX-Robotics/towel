@@ -128,6 +128,8 @@ protected:
 private:
     QPushButton *shaChip(QWidget *parent);
     void showBody();
+    void showCompare(const QVariantMap &d);
+    void showFiles(const QVariantMap &d, const QString &one, const QString &many);
     QString m_fullBody;
     bool m_bodyOpen = false;
     QLabel *m_more;

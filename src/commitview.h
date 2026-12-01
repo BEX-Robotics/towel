@@ -15,10 +15,12 @@ public:
 
     int current() const { return m_current; }
     void setCurrent(int row, bool ensureVisible = true);
+    void setCompare(int row); // the second commit of a comparison, outlined; -1 for none
 
 signals:
     void currentChanged(int row);
     void menuRequested(int row, const QPoint &globalPos);
+    void compareRequested(int row); // Ctrl+click; -1 when a plain click ends the comparison
 
 protected:
     void paintEvent(QPaintEvent *) override;
@@ -51,6 +53,7 @@ private:
     CommitModel *m_model;
     int m_current = -1;
     int m_hover = -1;
+    int m_compare = -1;
     // row = one line of message text plus padding that grows slower than the text
     static int rowHeight() { return theme::lineHeight(13) + theme::zp(8); }
     static int nodeSize() { return std::min(theme::z(20), rowHeight() - 4); }

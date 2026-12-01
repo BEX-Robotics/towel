@@ -206,7 +206,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
         const QVariantMap d = m_repo->details();
         const int row = m_repo->commits()->indexOf(d.value("id").toString());
         const CommitRow *r = m_repo->commits()->row(row);
-        const int state = d.value("wip").toBool() ? 0 : m_repo->rewordState(d.value("id").toString());
+        const int state = d.value("wip").toBool() || d.value("compare").toBool() ? 0 : m_repo->rewordState(d.value("id").toString());
         m_details->setDetails(d, r ? r->color : 0, state);
     });
     connect(m_repo, &Repo::diffChanged, this, [this] { m_diff->setDoc(&m_repo->diff(), m_repo->diffLoading()); });
@@ -229,23 +229,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
         });
     });
 
-    auto *detailsTimer = new QTimer(this);
-    detailsTimer->setSingleShot(true);
-    detailsTimer->setInterval(35);
-    connect(detailsTimer, &QTimer::timeout, this, [this] { m_repo->loadDetails(m_selectedID); });
-    connect(m_commits, &CommitView::currentChanged, this, [this, detailsTimer](int row) {
-        const QString id = m_repo->commits()->idAt(row);
-        if (id.isEmpty() || id == m_selectedID) return;
-        m_selectedID = id;
-        if (!m_openFile.isEmpty()) closeDiff();
-        if (id == QLatin1String("WIP")) {
-            m_right->setCurrentWidget(m_commitPanel);
-            m_repo->loadStatus();
-        } else {
-            m_right->setCurrentWidget(m_details);
-            detailsTimer->start();
-        }
-    });
+    m_detailsTimer = new QTimer(this);
+    m_detailsTimer->setSingleShot(true);
+    m_detailsTimer->setInterval(35);
+    connect(m_detailsTimer, &QTimer::timeout, this, [this] { m_repo->loadDetails(m_selectedID); });
+    connect(m_commits, &CommitView::compareRequested, this, [this](int row) { setCompare(m_repo->commits()->idAt(row)); });
+    connect(m_commits, &CommitView::currentChanged, this, &MainWindow::onCurrentChanged);
 
     // commit panel
     connect(m_repo, &Repo::statusChanged, this, &MainWindow::onStatus);
@@ -382,6 +371,7 @@ void MainWindow::recentMenu() {
         if (path == m_repo->path()) continue;
         QAction *a = menu.addAction(QDir(path).dirName() + QStringLiteral("    ") + QDir::toNativeSeparators(path), this, [this, path] {
             m_selectedID.clear();
+            m_compareWith.clear();
             closeDiff();
             m_repo->open(path);
         });
@@ -548,16 +538,58 @@ void MainWindow::onLoaded() {
     m_commits->setCurrent(i);
     m_commitPanel->setRepoKey(m_repo->path());
     m_commitPanel->setBranch(m_repo->detached() ? QString() : m_repo->head());
-    const bool wip = m_selectedID == QLatin1String("WIP");
+    const int with = m_compareWith.isEmpty() ? -1 : m_repo->commits()->indexOf(m_compareWith);
+    if (with < 0 || with == i) m_compareWith.clear();
+    m_commits->setCompare(m_compareWith.isEmpty() ? -1 : with);
+    const bool wip = m_selectedID == QLatin1String("WIP") && m_compareWith.isEmpty();
     m_right->setCurrentWidget(wip ? static_cast<QWidget *>(m_commitPanel) : m_details);
     if (wip)
         m_repo->loadStatus();
     else
-        m_repo->loadDetails(m_selectedID);
+        m_repo->loadDetails(shownID());
     if (!m_search->text().trimmed().isEmpty()) m_repo->commits()->search(m_search->text());
     if (!m_openFile.isEmpty() && m_openMode.isEmpty())
-        m_repo->loadDiff(m_selectedID, m_openFile.value("path").toString(), m_openFile.value("oldPath").toString(), m_full);
+        m_repo->loadDiff(shownID(), m_openFile.value("path").toString(), m_openFile.value("oldPath").toString(), m_full);
     if (m_center->currentWidget() == m_commits) m_commits->setFocus();
+}
+
+void MainWindow::onCurrentChanged(int row) {
+    const QString id = m_repo->commits()->idAt(row);
+    if (id.isEmpty() || id == m_selectedID) return;
+    m_selectedID = id;
+    m_compareWith.clear();
+    m_commits->setCompare(-1);
+    if (!m_openFile.isEmpty()) closeDiff();
+    if (id == QLatin1String("WIP")) {
+        m_right->setCurrentWidget(m_commitPanel);
+        m_repo->loadStatus();
+    } else {
+        m_right->setCurrentWidget(m_details);
+        m_detailsTimer->start();
+    }
+}
+
+QString MainWindow::shownID() const {
+    if (m_compareWith.isEmpty()) return m_selectedID;
+    const CommitModel *m = m_repo->commits();
+    const bool selectedOlder = m->indexOf(m_selectedID) > m->indexOf(m_compareWith); // rows run newest first
+    return selectedOlder ? m_selectedID + QStringLiteral("..") + m_compareWith : m_compareWith + QStringLiteral("..") + m_selectedID;
+}
+
+// Ctrl+click: the files that differ between the selected commit and `id`
+// (the working tree for WIP); an empty id goes back to the selected commit.
+void MainWindow::setCompare(const QString &id) {
+    if (id == m_compareWith || id == m_selectedID) return;
+    m_detailsTimer->stop(); // a click just before would load the single commit over this
+    m_compareWith = id;
+    m_commits->setCompare(id.isEmpty() ? -1 : m_repo->commits()->indexOf(id));
+    if (!m_openFile.isEmpty()) closeDiff();
+    const bool wip = m_selectedID == QLatin1String("WIP") && id.isEmpty();
+    m_right->setCurrentWidget(wip ? static_cast<QWidget *>(m_commitPanel) : m_details);
+    if (wip)
+        m_repo->loadStatus();
+    else
+        m_repo->loadDetails(shownID());
 }
 
 void MainWindow::showFile(const QVariantMap &f, const QString &mode) {
@@ -578,7 +610,7 @@ void MainWindow::showFile(const QVariantMap &f, const QString &mode) {
     m_diff->setModeLabel(mode == QLatin1String("staged") ? QStringLiteral("Staged") : mode == QLatin1String("unstaged") ? QStringLiteral("Unstaged")
                                                                                                                         : QString());
     m_center->setCurrentWidget(m_diff);
-    const QString id = mode.isEmpty() ? m_selectedID : QStringLiteral("WIP:") + mode;
+    const QString id = mode.isEmpty() ? shownID() : QStringLiteral("WIP:") + mode;
     m_repo->loadDiff(id, f.value("path").toString(), f.value("oldPath").toString(), m_full);
 }
 
@@ -894,6 +926,7 @@ void MainWindow::openDialog() {
     const QString dir = QFileDialog::getExistingDirectory(this, QStringLiteral("Open a git repository"), m_repo->path());
     if (!dir.isEmpty()) {
         m_selectedID.clear();
+        m_compareWith.clear();
         closeDiff();
         m_repo->open(dir);
     }
@@ -992,14 +1025,14 @@ void MainWindow::runDemo() {
                 m_rebase->findChildren<QPushButton *>().last()->click();
             else if (step.startsWith(QLatin1String("pushto:"))) m_repo->pushPart(arg, false);
             else if (step.startsWith(QLatin1String("pushonly:"))) m_repo->pushPart(arg, true);
+            else if (step.startsWith(QLatin1String("compare:"))) setCompare(arg); // full sha or WIP, as a Ctrl+click
             else if (step.startsWith(QLatin1String("pick:")))
                 gitThen(QStringLiteral("Cherry-pick"), {QStringLiteral("cherry-pick"), arg}, {}, {}, {}, QStringLiteral("cherry-pick"));
             else if (step.startsWith(QLatin1String("mixed:")))
                 gitThen(QStringLiteral("Reset (mixed)"), {QStringLiteral("reset"), QStringLiteral("--mixed"), arg}, {}, {}, {}, QStringLiteral("reset"), QStringLiteral("--mixed"));
             else if (step.startsWith(QLatin1String("checkout:"))) // checkout:remote:origin/x
                 checkout({{"kind", arg.section(QLatin1Char(':'), 0, 0)}, {"name", arg.section(QLatin1Char(':'), 1)}});
-            else if (step == QLatin1String("redo"))
-                m_repo->redo();
+            else if (step == QLatin1String("redo")) m_repo->redo();
             else if (step.startsWith(QLatin1String("amend:")))
                 m_repo->commit(arg, true);
             else if (step == QLatin1String("unstageall"))

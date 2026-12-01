@@ -89,6 +89,11 @@ private:
     QPlainTextEdit *m_opLog;
 
     QString m_selectedID;
+    QString m_compareWith; // Ctrl+clicked second commit (or WIP); empty when not comparing
+    QString shownID() const; // the selected commit, or "older..newer" while comparing
+    void setCompare(const QString &id);
+    void onCurrentChanged(int row);
+    QTimer *m_detailsTimer = nullptr;
     QVariantMap m_openFile;
     QString m_openMode; // "" (commit file), "unstaged" or "staged"
     bool m_jumpOnHits = false;
