@@ -561,6 +561,7 @@ void DetailsPanel::setDetails(const QVariantMap &d, int laneColor, int rewordSta
         if (d.contains("error")) m_placeholder->setText(d.value("error").toString());
         return;
     }
+    if (d.value("compare").toBool()) return showCompare(d);
     m_summary->setText(d.value("summary").toString());
     m_fullBody = d.value("body").toString();
     m_bodyOpen = false;
@@ -596,8 +597,39 @@ void DetailsPanel::setDetails(const QVariantMap &d, int laneColor, int rewordSta
     }
     m_parentsLayout->addStretch();
 
+    showFiles(d, QStringLiteral("changed"), QStringLiteral("changed"));
+}
+
+// Two commits Ctrl+clicked: what lies between them instead of one commit's
+// author and parents.
+void DetailsPanel::showCompare(const QVariantMap &d) {
+    m_authorRow->hide();
+    m_committer->hide();
+    m_parentsRow->hide();
+    m_edit->hide();
+    const QString from = d.value("from").toString(), to = d.value("to").toString();
+    const bool wip = to == QLatin1String("WIP");
+    m_summary->setText(wip ? QStringLiteral("Comparing with the working tree") : QStringLiteral("Comparing two commits"));
+    QString body = QStringLiteral("from  %1  %2\nto      %3  %4").arg(from.left(7), d.value("fromSummary").toString(),
+        wip ? QStringLiteral("·······") : to.left(7), d.value("toSummary").toString());
+    if (d.contains("toOnly")) {
+        const int toOnly = d.value("toOnly").toInt(), fromOnly = d.value("fromOnly").toInt();
+        auto commits = [](int n) { return n == 1 ? QStringLiteral("1 commit") : QStringLiteral("%1 commits").arg(n); };
+        body += QStringLiteral("\n\n%1 has %2 that %3 doesn't").arg(to.left(7), commits(toOnly), from.left(7));
+        if (fromOnly) body += QStringLiteral(", and %1 has %2 of its own").arg(from.left(7), commits(fromOnly));
+        body += QLatin1Char('.');
+    }
+    body += QStringLiteral("\n\nCtrl+click another commit to compare with it instead, click one to leave.");
+    m_fullBody = body;
+    m_bodyOpen = true;
+    showBody();
+    m_more->hide();
+    showFiles(d, QStringLiteral("differs"), QStringLiteral("differ"));
+}
+
+void DetailsPanel::showFiles(const QVariantMap &d, const QString &one, const QString &many) {
     const QVariantList files = d.value("files").toList();
-    m_filesHead->setText(QStringLiteral("%1 %2").arg(files.size()).arg(files.size() == 1 ? QStringLiteral("file changed") : QStringLiteral("files changed")));
+    m_filesHead->setText(files.size() == 1 ? QStringLiteral("1 file ") + one : QStringLiteral("%1 files %2").arg(files.size()).arg(many));
     m_stats->setText(QStringLiteral("<span style='color:#4cc26b'>+%1</span>&nbsp;&nbsp;<span style='color:#e5534b'>−%2</span>")
             .arg(d.value("add").toInt())
             .arg(d.value("del").toInt()));

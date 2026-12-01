@@ -70,6 +70,7 @@ CommitView::CommitView(CommitModel *model, QWidget *parent) : QAbstractScrollAre
     verticalScrollBar()->setSingleStep(rowHeight());
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     connect(m_model, &CommitModel::reset, this, [this] {
+        m_compare = -1; // rows moved; MainWindow sets it again
         relayout();
         viewport()->update();
     });
@@ -119,6 +120,11 @@ void CommitView::scrollContentsBy(int, int) { viewport()->update(); }
 int CommitView::rowAt(int y) const {
     const int r = (y + verticalScrollBar()->value()) / rowHeight();
     return (r >= 0 && r < m_model->count()) ? r : -1;
+}
+
+void CommitView::setCompare(int row) {
+    m_compare = row;
+    viewport()->update();
 }
 
 void CommitView::setCurrent(int row, bool ensureVisible) {
@@ -269,7 +275,7 @@ void CommitView::paintRow(QPainter &p, int row, int y) {
     const QColor lane = theme::lane(r->color);
     const bool cur = row == m_current;
 
-    if (cur) {
+    if (cur || row == m_compare) {
         p.fillRect(0, y, w, rowHeight(), theme::selection);
         p.fillRect(0, y, 3, rowHeight(), lane);
     } else if (row == m_hover)
@@ -401,7 +407,13 @@ void CommitView::paintColumns(QPainter &p, int row, int y) {
 void CommitView::mousePressEvent(QMouseEvent *e) {
     if (e->button() != Qt::LeftButton) return;
     const int r = rowAt(int(e->position().y()));
-    if (r >= 0) setCurrent(r, false);
+    if (r < 0) return;
+    if (e->modifiers() & Qt::ControlModifier) {
+        if (r != m_current) emit compareRequested(r);
+        return;
+    }
+    if (m_compare >= 0) emit compareRequested(-1);
+    setCurrent(r, false);
 }
 
 void CommitView::contextMenuEvent(QContextMenuEvent *e) {

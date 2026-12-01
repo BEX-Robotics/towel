@@ -197,6 +197,26 @@ const char *statusLetter(git_delta_t s) {
     }
 }
 
+// The tree of commit `id`; false when `id` is not a commit.
+bool commitTree(GTree &tree, git_repository *r, const QString &id) {
+    git_oid oid = {};
+    GCommit c;
+    return !git_oid_fromstr(&oid, id.toLatin1().constData()) && !git_commit_lookup(c.out(), r, &oid) && !git_commit_tree(tree.out(), c);
+}
+
+// "A..B": from commit A to commit B, or to the working tree when B is WIP.
+int compareDiff(git_diff **out, git_repository *r, const QString &id, git_diff_options *o) {
+    const QString from = id.section(QStringLiteral(".."), 0, 0), to = id.section(QStringLiteral(".."), 1);
+    GTree a, b;
+    if (!commitTree(a, r, from)) return -1;
+    if (to == QLatin1String("WIP")) {
+        o->flags |= GIT_DIFF_INCLUDE_UNTRACKED | GIT_DIFF_RECURSE_UNTRACKED_DIRS | GIT_DIFF_SHOW_UNTRACKED_CONTENT;
+        return git_diff_tree_to_workdir_with_index(out, r, a, o);
+    }
+    if (!commitTree(b, r, to)) return -1;
+    return git_diff_tree_to_tree(out, r, a, b, o);
+}
+
 int makeDiff(git_diff **out, git_repository *r, const QString &id, git_diff_options *o) {
     int rc;
     if (id == QLatin1String("WIP:staged") || id == QLatin1String("WIP:unstaged")) {
@@ -215,6 +235,8 @@ int makeDiff(git_diff **out, git_repository *r, const QString &id, git_diff_opti
             rc = git_diff_index_to_workdir(out, r, idx, o);
         }
         git_index_free(idx);
+    } else if (id.contains(QStringLiteral(".."))) {
+        rc = compareDiff(out, r, id, o);
     } else if (id == QLatin1String("WIP")) {
         GTree headTree;
         GRef head;
@@ -271,6 +293,34 @@ QString reflow(const QString &text) {
     }
     if (!para.isEmpty()) out << para;
     return out.join(QLatin1Char('\n')).trimmed();
+}
+
+// What the details panel says about a comparison "A..B" besides its files:
+// both ends' summaries and how many commits each has that the other lacks.
+QVariantMap compareInfo(QVariantMap out, git_repository *r, const QString &id) {
+    const QString from = id.section(QStringLiteral(".."), 0, 0), to = id.section(QStringLiteral(".."), 1);
+    auto summary = [r](const QString &sha, git_oid *oid) {
+        GCommit c;
+        if (git_oid_fromstr(oid, sha.toLatin1().constData()) || git_commit_lookup(c.out(), r, oid)) return QString();
+        return u8(git_commit_summary(c));
+    };
+    git_oid a = {}, b = {};
+    out["compare"] = true;
+    out["from"] = from;
+    out["to"] = to;
+    out["fromSummary"] = summary(from, &a);
+    if (to == QLatin1String("WIP")) {
+        out["toSummary"] = QStringLiteral("Uncommitted changes");
+        return out;
+    }
+    out["toSummary"] = summary(to, &b);
+    size_t ahead = 0, behind = 0;
+    if (!git_graph_ahead_behind(&ahead, &behind, r, &b, &a)) {
+        out["toOnly"] = int(ahead);
+        out["fromOnly"] = int(behind);
+    }
+
+    return out;
 }
 
 } // namespace
@@ -572,7 +622,7 @@ QVariantMap details(const QString &root, const QString &id) {
     out["add"] = totalAdd;
     out["del"] = totalDel;
     out["id"] = id;
-
+    if (id.contains(QStringLiteral(".."))) return compareInfo(out, r, id);
     if (id == QLatin1String("WIP")) {
         out["wip"] = true;
         out["summary"] = QStringLiteral("Uncommitted changes");
@@ -656,7 +706,7 @@ DiffData fileDiff(const QString &root, const QString &id, const QString &path, c
         const bool deleted = d->status == GIT_DELTA_DELETED;
         if (!added && !git_oid_is_zero(&d->old_file.id)) res.oldImage.loadFromData(imageBytes(root, "blob/" + oidStr(&d->old_file.id)));
         if (!deleted) {
-            if (id.startsWith(QLatin1String("WIP")) && id != QLatin1String("WIP:staged"))
+            if ((id.startsWith(QLatin1String("WIP")) && id != QLatin1String("WIP:staged")) || id.endsWith(QLatin1String("..WIP")))
                 res.newImage.loadFromData(imageBytes(root, "file/" + QString::fromLatin1(QUrl::toPercentEncoding(path))));
             else if (!git_oid_is_zero(&d->new_file.id))
                 res.newImage.loadFromData(imageBytes(root, "blob/" + oidStr(&d->new_file.id)));
