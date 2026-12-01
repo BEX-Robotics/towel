@@ -6,12 +6,14 @@ namespace theme {
 enum class Icon;
 }
 
+class QHBoxLayout;
 class QLabel;
 class QLineEdit;
 class QPushButton;
 class QPlainTextEdit;
 class QSplitter;
 class QStackedWidget;
+class Cloner;
 class CommitView;
 class DiffView;
 class DetailsPanel;
@@ -96,6 +98,12 @@ private:
     void fileMenu(const QVariantMap &file, const QPoint &globalPos, const QString &id);
     void showBlame(const QVariantMap &file, const QString &id);
     void jumpTo(const QString &id);
+    void openRepo(const QString &dir);
+    void cloneDialog();
+    void onCloned(bool ok, const QString &dirOrError);
+    void initDialog();
+    QHBoxLayout *buildStartButtons();
+    Cloner *m_cloner = 0;
     QString m_blameID; // the open file shows its blame at this commit (or WIP) instead of a diff
     QTimer *m_detailsTimer = nullptr;
     QVariantMap m_openFile;

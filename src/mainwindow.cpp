@@ -6,6 +6,7 @@
 #include "panels.h"
 #include "rebaseview.h"
 #include "repo.h"
+#include "startrepo.h"
 #include "theme.h"
 
 #include <QApplication>
@@ -130,6 +131,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
     m_center->setMinimumWidth(theme::z(400));
     m_commits = new CommitView(m_repo->commits(), m_center);
     m_diff = new DiffView(m_center);
+    m_cloner = new Cloner(this);
     m_empty = new QWidget(m_center);
     setBg(m_empty, theme::bg);
     {
@@ -143,12 +145,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
         m_emptyMsg = label(m_empty, 13, false, theme::dim);
         m_emptyMsg->setText(QStringLiteral("Reading history…"));
         el->addWidget(m_emptyMsg, 0, Qt::AlignHCenter);
-        auto *open = button(QStringLiteral("Open repository…"), QString(), m_empty);
-        open->setProperty("primary", true);
-        connect(open, &QPushButton::clicked, this, &MainWindow::openDialog);
-        el->addWidget(open, 0, Qt::AlignHCenter);
+        el->addLayout(buildStartButtons());
         el->addStretch();
     }
+    connect(m_cloner, &Cloner::finished, this, &MainWindow::onCloned);
     m_center->addWidget(m_commits);
     m_center->addWidget(m_diff);
     m_center->addWidget(m_empty);
@@ -366,16 +366,13 @@ void MainWindow::recentMenu() {
     const QStringList recent = QSettings().value("recentRepos").toStringList();
     for (const QString &path : recent) {
         if (path == m_repo->path()) continue;
-        QAction *a = menu.addAction(QDir(path).dirName() + QStringLiteral("    ") + QDir::toNativeSeparators(path), this, [this, path] {
-            m_selectedID.clear();
-            m_compareWith.clear();
-            closeDiff();
-            m_repo->open(path);
-        });
+        QAction *a = menu.addAction(QDir(path).dirName() + QStringLiteral("    ") + QDir::toNativeSeparators(path), this, [this, path] { openRepo(path); });
         a->setEnabled(QDir(path).exists());
     }
     if (!menu.isEmpty()) menu.addSeparator();
     menu.addAction(QStringLiteral("Open other…\tCtrl+O"), this, &MainWindow::openDialog);
+    menu.addAction(QStringLiteral("Clone…"), this, &MainWindow::cloneDialog);
+    menu.addAction(QStringLiteral("New repository…"), this, &MainWindow::initDialog);
     menu.exec(m_repoBtn->mapToGlobal(QPoint(0, m_repoBtn->height())));
 }
 
@@ -584,7 +581,8 @@ void MainWindow::fileMenu(const QVariantMap &file, const QPoint &globalPos, cons
     QMenu menu(this);
     menu.addAction(QStringLiteral("File history"), this, [this, path] { m_search->setText(QStringLiteral("file:") + path); });
     QAction *blame = menu.addAction(QStringLiteral("Blame"), this, [this, file, id] { showBlame(file, id); });
-    blame->setEnabled(file.value("status").toString() != QLatin1String("D") && !file.value("untracked").toBool() && !path.endsWith(QLatin1Char('/')));
+    const bool noHistory = id == QLatin1String("WIP") && m_repo->head() == QLatin1String("(no commits)"); // from the last load, not git
+    blame->setEnabled(!noHistory && file.value("status").toString() != QLatin1String("D") && !file.value("untracked").toBool() && !path.endsWith(QLatin1Char('/')));
     menu.addAction(QStringLiteral("Copy path"), this, [this, path] { m_repo->copy(path); });
     menu.exec(globalPos);
 }
@@ -965,14 +963,75 @@ void MainWindow::stepFile(int delta) {
         showBlame(files[i].toMap(), m_blameID);
 }
 
+// The empty screen's way in: open, clone, or start a new one.
+QHBoxLayout *MainWindow::buildStartButtons() {
+    auto *row = new QHBoxLayout;
+    row->addStretch();
+    auto *open = button(QStringLiteral("Open repository…"), QString(), m_empty);
+    open->setProperty("primary", true);
+    connect(open, &QPushButton::clicked, this, &MainWindow::openDialog);
+    auto *clone = button(QStringLiteral("Clone…"), QString(), m_empty);
+    connect(clone, &QPushButton::clicked, this, &MainWindow::cloneDialog);
+    auto *init = button(QStringLiteral("New repository…"), QString(), m_empty);
+    connect(init, &QPushButton::clicked, this, &MainWindow::initDialog);
+    for (QPushButton *b : {open, clone, init}) row->addWidget(b);
+    row->addStretch();
+    return row;
+}
+
+void MainWindow::openRepo(const QString &dir) {
+    m_selectedID.clear();
+    m_compareWith.clear();
+    closeDiff();
+    m_repo->open(dir);
+}
+
+// A clone runs behind a small modal window with its progress and Cancel, so
+// nothing else (another repository, a second clone) starts meanwhile.
+void MainWindow::cloneDialog() {
+    if (m_cloner->running()) return; // a cancelled one may still be cleaning up
+    const std::optional<CloneTarget> t = askClone(this);
+    if (!t) return;
+    auto *box = new QDialog(this);
+    box->setWindowTitle(QStringLiteral("Cloning"));
+    box->setModal(true);
+    box->setMinimumWidth(theme::z(460));
+    auto *v = new QVBoxLayout(box);
+    auto *what = label(box, 13, true, theme::text);
+    what->setText(t->url);
+    auto *line = label(box, 12, false, theme::dim);
+    line->setText(QStringLiteral("Starting…"));
+    auto *cancel = button(QStringLiteral("Cancel"), QString(), box);
+    v->addWidget(what);
+    v->addWidget(line);
+    v->addWidget(cancel, 0, Qt::AlignRight);
+    connect(m_cloner, &Cloner::progress, line, &QLabel::setText);
+    connect(cancel, &QPushButton::clicked, m_cloner, &Cloner::cancel);
+    connect(box, &QDialog::rejected, m_cloner, &Cloner::cancel); // Esc or the window's close button
+    connect(m_cloner, &Cloner::finished, box, &QObject::deleteLater);
+    box->show();
+    m_cloner->start(*t);
+}
+
+void MainWindow::onCloned(bool ok, const QString &dirOrError) {
+    if (ok)
+        openRepo(dirOrError);
+    else if (dirOrError != QLatin1String("Clone cancelled"))
+        QMessageBox::warning(this, QStringLiteral("Clone failed"), dirOrError);
+}
+
+void MainWindow::initDialog() {
+    initRepo(this, [this](const QString &dir, const QString &error) {
+        if (!dir.isEmpty())
+            openRepo(dir);
+        else
+            QMessageBox::warning(this, QStringLiteral("New repository"), error);
+    });
+}
+
 void MainWindow::openDialog() {
     const QString dir = QFileDialog::getExistingDirectory(this, QStringLiteral("Open a git repository"), m_repo->path());
-    if (!dir.isEmpty()) {
-        m_selectedID.clear();
-        m_compareWith.clear();
-        closeDiff();
-        m_repo->open(dir);
-    }
+    if (!dir.isEmpty()) openRepo(dir);
 }
 
 void MainWindow::searchNext(bool back) {
