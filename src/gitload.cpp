@@ -430,17 +430,17 @@ LoadResult loadRepo(const QString &start) {
 
     // history walk + lane layout
     Lanes lanes = {};
-    if (headValid) {
-        const int n = dirtyCount(repo);
-        git_oid zero;
-        std::memset(&zero, 0, sizeof zero);
+    if (const int n = dirtyCount(repo); headValid || n > 0) {
+        git_oid zero = {};
 
         // the current branch (and the WIP row above it) always runs down the
-        // leftmost lane, however many newer commits other branches have
+        // leftmost lane, however many newer commits other branches have; on a
+        // branch with no commits yet the WIP row is all there is, and the way
+        // to the first commit
         lanes.s.push_back({true, n > 0 ? zero : headOid, lanes.newColor(), true, false});
         if (n > 0) {
             CommitRow row = {};
-            lanes.place(&zero, {headOid}, row, res.edges, true);
+            lanes.place(&zero, headValid ? std::vector<git_oid>{headOid} : std::vector<git_oid>{}, row, res.edges, true);
             row.wip = true;
             res.wipCount = n;
             row.time = QDateTime::currentSecsSinceEpoch();
