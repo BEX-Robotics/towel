@@ -106,6 +106,8 @@ void SideList::rebuild() {
             e.behind = m.value("behind").toInt();
             e.index = m.value("index").toInt();
             e.missing = m.value("missing").toBool();
+            e.url = m.value("url").toString();
+            e.branch = m.value("branch").toString();
             shown.push_back(e);
         }
         if (total == 0) return;
@@ -121,6 +123,7 @@ void SideList::rebuild() {
     add(QStringLiteral("local"), QStringLiteral("LOCAL"), m_lists.branches, QStringLiteral("local"));
     add(QStringLiteral("remote"), QStringLiteral("REMOTE"), m_lists.branches, QStringLiteral("remote"));
     add(QStringLiteral("worktree"), QStringLiteral("WORKTREES"), m_lists.worktrees, QString());
+    add(QStringLiteral("pull"), QStringLiteral("PULL REQUESTS"), m_lists.pulls, QString());
     add(QStringLiteral("tag"), QStringLiteral("TAGS"), m_lists.tags, QString());
     add(QStringLiteral("stash"), QStringLiteral("STASHES"), m_lists.stashes, QString());
     int h = 0;
@@ -176,6 +179,7 @@ void SideList::paintEvent(QPaintEvent *) {
                                      : e.kind == QLatin1String("remote") ? theme::Icon::Cloud
                                      : e.kind == QLatin1String("tag")    ? theme::Icon::Tag
                                      : e.kind == QLatin1String("worktree") ? theme::Icon::Branch
+                                     : e.kind == QLatin1String("pull")     ? theme::Icon::Branch
                                                                          : theme::Icon::Stash;
             const qreal rowAlpha = e.hidden || e.missing ? 0.4 : 1.0; // left out of the graph, or a worktree that is gone
             p.setOpacity(0.7 * rowAlpha);
@@ -186,7 +190,7 @@ void SideList::paintEvent(QPaintEvent *) {
             p.setFont(f);
             p.setPen(e.current ? QColor(Qt::white) : theme::text);
             const int avail = w - 38 - 12 - bw;
-            p.drawText(QRect(38, y, avail, h), Qt::AlignVCenter, QFontMetrics(f).elidedText(e.name, Qt::ElideMiddle, avail));
+            p.drawText(QRect(38, y, avail, h), Qt::AlignVCenter, QFontMetrics(f).elidedText(e.name, e.kind == QLatin1String("pull") ? Qt::ElideRight : Qt::ElideMiddle, avail));
             p.setOpacity(1);
         }
         y += h;
@@ -221,7 +225,7 @@ int SideList::paintBadges(QPainter &p, const Entry &e, int y, int h) const {
 }
 
 QVariantMap SideList::Entry::map() const {
-    return {{"kind", kind}, {"name", name}, {"id", id}, {"index", index}, {"current", current}, {"hidden", hidden}, {"solo", solo}, {"ref", ref}, {"missing", missing}};
+    return {{"kind", kind}, {"name", name}, {"id", id}, {"index", index}, {"current", current}, {"hidden", hidden}, {"solo", solo}, {"ref", ref}, {"missing", missing}, {"url", url}, {"branch", branch}};
 }
 
 void SideList::contextMenuEvent(QContextMenuEvent *ev) {

@@ -31,7 +31,7 @@ class SideList : public QAbstractScrollArea {
 public:
     explicit SideList(QWidget *parent = nullptr);
     struct Lists {
-        QVariantList branches, tags, stashes, worktrees;
+        QVariantList branches, tags, stashes, worktrees, pulls;
     };
     void setData(const Lists &lists, const GraphFilter &graph);
     void setFilter(const QString &f);
@@ -59,7 +59,7 @@ private:
         QString key, label, name, id, kind;
         int count = 0, ahead = 0, behind = 0, index = 0;
         bool current = false, hidden = false, solo = false, missing = false; // hidden: not drawn in the graph; missing: a worktree's folder is gone
-        QString ref;
+        QString ref, url, branch; // url, branch: a pull request's page and head branch
         QVariantMap map() const;
     };
     void rebuild();

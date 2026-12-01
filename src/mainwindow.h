@@ -108,6 +108,8 @@ private:
     void demoStep(const QString &step);
     void addGraphFilterActions(QMenu &menu, const QVariantMap &e);
     void worktreeActions(QMenu &menu, const QVariantMap &e);
+    void pullActions(QMenu &menu, const QVariantMap &e);
+    void updateSidebar();
     void addWorktree(const QVariantMap &branch);
     QString graphNote() const;
     void openRepo(const QString &dir);

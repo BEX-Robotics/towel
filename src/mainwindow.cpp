@@ -14,6 +14,7 @@
 
 #include <QApplication>
 #include <QCloseEvent>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFileDialog>
@@ -31,9 +32,11 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QShortcut>
+#include <QStandardPaths>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <cmath>
 #include <QToolTip>
@@ -227,10 +230,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
     });
     connect(m_sidebar->list(), &SideList::menuRequested, this, &MainWindow::refMenu);
     connect(m_sidebar, &Sidebar::showAllBranches, m_repo, &Repo::clearGraphFilter);
+    connect(m_repo, &Repo::pullsChanged, this, &MainWindow::updateSidebar);
     connect(m_sidebar->list(), &SideList::activated, this, [this](const QVariantMap &e) {
         const QString k = e.value("kind").toString();
         if (k == QLatin1String("local") || k == QLatin1String("remote")) checkout(e);
         if (k == QLatin1String("worktree") && !e.value("current").toBool() && !e.value("missing").toBool()) openRepo(e.value("id").toString());
+        if (k == QLatin1String("pull")) QDesktopServices::openUrl(QUrl(e.value("url").toString()));
     });
     connect(m_repo, &Repo::undoChanged, this, &MainWindow::updateUndo);
     updateUndo();
@@ -448,6 +453,7 @@ QWidget *MainWindow::buildTopBar() {
     arrowIcon(m_push, theme::Icon::Up);
     auto *refresh = button(QStringLiteral("⟳"), QStringLiteral("Refresh (F5)"), bar);
     connect(m_fetch, &QPushButton::clicked, m_repo, &Repo::fetch);
+    connect(m_fetch, &QPushButton::clicked, m_repo, &Repo::loadPulls);
     autoFetch(m_fetch);
     askBeforePull();
     connect(m_pull, &QPushButton::clicked, m_repo, &Repo::pull);
@@ -545,7 +551,7 @@ void MainWindow::onLoaded() {
         }
     }
     updateBranchChip();
-    m_sidebar->list()->setData({m_repo->branches(), m_repo->tags(), m_repo->stashes(), m_repo->worktrees()}, m_repo->graphFilter());
+    updateSidebar();
     m_sidebar->setGraphNote(graphNote());
     if (m_openFile.isEmpty()) m_center->setCurrentWidget(m_commits);
     int i = m_selectedID.isEmpty() ? -1 : m_repo->commits()->indexOf(m_selectedID);
@@ -897,6 +903,20 @@ void MainWindow::addPushActions(QMenu *menu, const QString &id) {
     menu->addAction(QStringLiteral("Push only this commit"), this, [this, id] { m_repo->pushPart(id, true); });
 }
 
+void MainWindow::updateSidebar() {
+    m_sidebar->list()->setData({m_repo->branches(), m_repo->tags(), m_repo->stashes(), m_repo->worktrees(), m_repo->pulls()}, m_repo->graphFilter());
+}
+
+// An open pull request (from gh): its page, its branch checked out, its link.
+void MainWindow::pullActions(QMenu &menu, const QVariantMap &e) {
+    const QString url = e.value("url").toString(), number = e.value("id").toString();
+    menu.addAction(QStringLiteral("Open in browser"), this, [url] { QDesktopServices::openUrl(QUrl(url)); });
+    menu.addAction(QStringLiteral("Check out"), this, [this, number] {
+        m_repo->runGh(QStringLiteral("Check out #") + number, {QStringLiteral("pr"), QStringLiteral("checkout"), number});
+    });
+    menu.addAction(QStringLiteral("Copy link"), this, [this, url] { m_repo->copy(url); });
+}
+
 // A linked working tree (git worktree): open it in a tab, remove it, or prune
 // the record of one whose folder is gone.
 void MainWindow::worktreeActions(QMenu &menu, const QVariantMap &e) {
@@ -977,6 +997,11 @@ void MainWindow::refMenu(const QVariantMap &e, const QPoint &pos) {
             }
         }
         if (!e.value("current").toBool()) menu.addAction(QStringLiteral("Check out in a new worktree…"), this, [this, e] { addWorktree(e); });
+
+        // on the checked-out branch only, and only when it is all pushed: gh then finds where it was
+        // pushed, a fork included, and has nothing to push on its own
+        if (e.value("current").toBool() && !e.value("upstream").toString().isEmpty() && !e.value("ahead").toInt() && !QStandardPaths::findExecutable(QStringLiteral("gh")).isEmpty())
+            menu.addAction(QStringLiteral("Create pull request…"), this, [this] { m_repo->runGh(QStringLiteral("Create pull request"), {QStringLiteral("pr"), QStringLiteral("create"), QStringLiteral("--web")}); });
         addGraphFilterActions(menu, e);
     } else if (kind == QLatin1String("tag")) {
         menu.addAction(QStringLiteral("Checkout (detached)"), this, [this, id] { checkout({{"kind", "commit"}, {"id", id}}); });
@@ -986,6 +1011,8 @@ void MainWindow::refMenu(const QVariantMap &e, const QPoint &pos) {
         });
     } else if (kind == QLatin1String("worktree")) {
         worktreeActions(menu, e);
+    } else if (kind == QLatin1String("pull")) {
+        pullActions(menu, e);
     } else if (kind == QLatin1String("stash")) {
         const QString ref = QStringLiteral("stash@{%1}").arg(e.value("index").toInt());
         menu.addAction(QStringLiteral("Pop (apply and drop)"), this, [this, ref] { gitThen(QStringLiteral("Pop stash"), {QStringLiteral("stash"), QStringLiteral("pop"), ref}); });

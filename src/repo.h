@@ -1,6 +1,7 @@
 #pragma once
 #include <QFileSystemWatcher>
 #include <QTimer>
+#include <QProcess>
 #include <QProcessEnvironment>
 #include <QSet>
 #include <functional>
@@ -29,6 +30,8 @@ public:
     QVariantList tags() const { return m_tags; }
     QVariantList stashes() const { return m_stashes; }
     QVariantList worktrees() const { return m_worktrees; }
+    QVariantList pulls() const { return m_pulls; } // open pull requests, through gh
+    void loadPulls();
     int lanes() const { return m_lanes; }
     bool isOpen() const { return !m_path.isEmpty(); }
     bool loading() const { return m_loading; }
@@ -89,6 +92,9 @@ public:
     }
     QString sequencerState() const;
 
+    // gh (GitHub's command-line tool) in the repository, shown and refreshed like a git command
+    void runGh(const QString &label, const QStringList &args) { runGit(label, args, {}, nullptr, {}, false, QStringLiteral("gh")); }
+
     // interactive rebase: commits from `from` (inclusive) up to HEAD, newest first:
     // {id, summary, message, author, email}. Empty + *err when not possible.
     QVariantList rebasePlanFrom(const QString &from, QString *err, QString *base);
@@ -132,6 +138,7 @@ signals:
     void opChanged();
     void opFinished(bool ok);
     void statusChanged();
+    void pullsChanged();
     void indexOpFailed(const QString &message);
     void committed();
     void undoChanged();
@@ -139,6 +146,8 @@ signals:
 
 private:
     void loadDoc(std::function<DiffData()> load);
+    void onSwitched();
+    QProcess *m_pullsProc = 0; // gh pr list, while it runs
     void saveGraphFilter(const GraphFilter &f);
     GraphFilter m_filter = {};
     QString m_loadPath; // what the latest open() asked for
@@ -147,8 +156,9 @@ private:
     void rebaseThenPush(const QString &tracking, int depth, const QString &fingerprint, bool only);
 
     // done: called once with the result when this git command ends (not when it fails to start)
+    // program: git, or another tool that works on the repository the same way (gh)
     void runGit(const QString &label, const QStringList &args, const QByteArray &input = {}, const QProcessEnvironment *env = nullptr,
-        const std::function<void(bool)> &done = {}, bool partialPush = false);
+        const std::function<void(bool)> &done = {}, bool partialPush = false, const QString &program = QStringLiteral("git"));
     struct IndexJob {
         QStringList args;
         QByteArray input;
@@ -183,7 +193,7 @@ private:
     QString m_path, m_name, m_head, m_upstream, m_fingerprint, m_branch;
     bool m_detached = false;
     int m_ahead = 0, m_behind = 0, m_lanes = 1;
-    QVariantList m_branches, m_tags, m_stashes, m_worktrees;
+    QVariantList m_branches, m_tags, m_stashes, m_worktrees, m_pulls;
     bool m_loading = false;
     QString m_error;
     QVariantMap m_details;
