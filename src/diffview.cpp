@@ -2,9 +2,11 @@
 #include "theme.h"
 
 #include <QButtonGroup>
+#include <QDateTime>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLocale>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
@@ -12,6 +14,7 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include <cmath>
 namespace {
 // A toolbar that never forces its pane wider: when the pane is narrower than
 // its buttons, DiffView::fitToolbar() folds them into a menu instead.
@@ -25,6 +28,18 @@ inline int numberWidth() { return theme::z(46); } // one line-number column
 inline int hunkHeight() { return theme::z(26); }
 
 constexpr int linePad = 2; // vertical padding per line row
+
+inline int blameWidth() { return theme::z(250); } // the blame strip left of the line numbers
+
+// "3 d", "2 mo": how old a blamed line is, short enough for the strip.
+QString age(qint64 t) {
+    const qint64 d = QDateTime::currentSecsSinceEpoch() - t;
+    if (d < 3600) return QStringLiteral("%1 min").arg(std::max<qint64>(1, d / 60));
+    if (d < 86400) return QStringLiteral("%1 h").arg(d / 3600);
+    if (d < 86400 * 60) return QStringLiteral("%1 d").arg(d / 86400);
+    if (d < 86400 * 730) return QStringLiteral("%1 mo").arg(d / (86400 * 30));
+    return QStringLiteral("%1 y").arg(d / (86400 * 365));
+}
 } // namespace
 
 DiffArea::DiffArea(QWidget *parent) : QAbstractScrollArea(parent) {
@@ -52,6 +67,8 @@ DiffArea::DiffArea(QWidget *parent) : QAbstractScrollArea(parent) {
 
 void DiffArea::setDoc(const DiffDoc *doc, bool loading) {
     m_doc = doc;
+    m_blame = doc && doc->meta.blame;
+    m_split = m_userSplit && !m_blame; // a blame is one column
     m_hoverUnit = -1;
     m_sel.clear();
     m_selAnchor = -1;
@@ -254,8 +271,21 @@ void DiffArea::keyPressEvent(QKeyEvent *e) {
     }
 }
 
+// The blamed commit of a row, as an index into blameCommits; -1 for none.
+int DiffArea::blameAt(int row) const {
+    if (!m_blame || row < 0 || row >= int(m_rows.size()) || !m_rows[row].a) return -1;
+    const int line = m_rows[row].a->n - 1;
+    const auto &of = m_doc->meta.blameOf;
+    return line >= 0 && line < int(of.size()) ? of[line] : -1;
+}
+
 void DiffArea::mousePressEvent(QMouseEvent *e) {
     const QPoint pos = e->position().toPoint();
+    if (m_blame && pos.x() < blameWidth()) {
+        const int c = blameAt(rowAtY(pos.y()));
+        if (e->button() == Qt::LeftButton && c >= 0 && m_doc->meta.blameCommits[c].time) emit blameClicked(m_doc->meta.blameCommits[c].id);
+        return;
+    }
     if (e->button() == Qt::LeftButton && chipRect().contains(pos)) return emitSelection();
     const int row = rowAtY(pos.y());
     const int u = unitAtRow(row);
@@ -314,6 +344,16 @@ void DiffArea::mouseMoveEvent(QMouseEvent *e) {
         m_hoverChip = chip;
         viewport()->update();
     }
+    if (m_blame && pos.x() < blameWidth()) {
+        const int c = blameAt(rowAtY(pos.y()));
+        const BlameCommit *b = c >= 0 ? &m_doc->meta.blameCommits[c] : nullptr;
+        viewport()->setCursor(b && b->time ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        viewport()->setToolTip(!b ? QString() : !b->time ? QStringLiteral("Not committed yet")
+            : QStringLiteral("%1\n%2 · %3\n%4 · click to go to the commit").arg(b->summary, b->author,
+                  QLocale().toString(QDateTime::fromSecsSinceEpoch(b->time), QLocale::LongFormat), b->id.left(7)));
+
+        return QAbstractScrollArea::mouseMoveEvent(e);
+    }
     const bool gutter = m_staging && !m_split && pos.x() < 2 * numberWidth() + 20;
     viewport()->setCursor(chip || (u >= 0 && buttonRect(u).contains(pos)) ? Qt::PointingHandCursor : Qt::ArrowCursor);
     viewport()->setToolTip(gutter ? QStringLiteral("Click or drag to select lines · Ctrl toggles · Shift extends") : QString());
@@ -327,6 +367,8 @@ void DiffArea::leaveEvent(QEvent *e) {
 }
 
 void DiffArea::setSplit(bool s) {
+    m_userSplit = s;
+    s = s && !m_blame;
     if (m_split == s) return;
     m_split = s;
     m_sel.clear();
@@ -400,7 +442,7 @@ void DiffArea::relayout() {
     if (m_split)
         m_cols = std::max(10, int((vw / 2 - numberWidth() - 16) / m_cw));
     else
-        m_cols = std::max(10, int((vw - 2 * numberWidth() - 34) / m_cw));
+        m_cols = std::max(10, int((vw - (m_blame ? blameWidth() : 0) - 2 * numberWidth() - 34) / m_cw));
 
     m_y.assign(m_rows.size() + 1, 0);
     int y = 0;
@@ -419,7 +461,7 @@ void DiffArea::relayout() {
     const int vh = viewport()->height();
     verticalScrollBar()->setPageStep(vh);
     verticalScrollBar()->setRange(0, std::max(0, y - vh));
-    const int contentW = (wrapping || !m_doc) ? vw : int(2 * numberWidth() + 34 + m_doc->maxCols * m_cw + 40);
+    const int contentW = (wrapping || !m_doc) ? vw : int((m_blame ? blameWidth() : 0) + 2 * numberWidth() + 34 + m_doc->maxCols * m_cw + 40);
     horizontalScrollBar()->setPageStep(vw);
     horizontalScrollBar()->setRange(0, std::max(0, contentW - vw));
     viewport()->update();
@@ -455,6 +497,52 @@ void DiffArea::paintText(QPainter &p, const DocLine &l, int from, int to, qreal 
         pos = std::max(pos, b);
     }
     draw(pos, to, nullptr);
+}
+
+// Selected lines: a tinted gutter with an accent edge.
+void DiffArea::paintSelection(QPainter &p, int sv, int vh) const {
+    for (int r : m_sel) {
+        const int top = m_y[r] - sv, h = m_y[r + 1] - m_y[r];
+        if (top + h < 0 || top > vh) continue;
+        p.fillRect(0, top, 2 * numberWidth() + 18, h, QColor(theme::accent.red(), theme::accent.green(), theme::accent.blue(), 70));
+        p.fillRect(2 * numberWidth() + 16, top, 2, h, theme::accent);
+    }
+}
+
+// The strip left of a blamed line: the commit's short SHA, author and age on
+// the first line of each run of lines from one commit, and a bar that is
+// brighter the newer the change.
+void DiffArea::paintBlame(QPainter &p, int row, int top, int h) const {
+    const int bw = blameWidth(), c = blameAt(row);
+    p.fillRect(0, top, bw, h, theme::panel);
+    if (c < 0) return;
+    const BlameCommit &b = m_doc->meta.blameCommits[c];
+    const qint64 days = b.time ? std::max<qint64>(0, (QDateTime::currentSecsSinceEpoch() - b.time) / 86400) : 0;
+    const qreal fresh = b.time ? std::clamp(1.0 - std::log1p(qreal(days)) / std::log1p(3650.0), 0.08, 1.0) : 1.0;
+    QColor bar = b.time ? theme::accent : theme::yellow;
+    bar.setAlphaF(fresh);
+    p.fillRect(bw - theme::z(4), top, theme::z(3), h, bar);
+    if (row > 0 && blameAt(row - 1) == c) return; // only a run's first line is labelled
+    if (row > 0 && m_rows[row - 1].kind) p.fillRect(0, top, bw, 1, theme::border);
+    const QRect box(theme::z(8), top + 1, bw - theme::z(18), m_lh);
+    p.setFont(theme::uiFont(11));
+    if (!b.time) {
+        p.setPen(theme::yellow);
+        p.drawText(box, Qt::AlignVCenter, QStringLiteral("not committed yet"));
+        return;
+    }
+    const QFontMetrics fm(p.font());
+    const QString when = age(b.time);
+    const int ww = fm.horizontalAdvance(when);
+    p.setPen(theme::faint);
+    p.setFont(theme::monoFont(11));
+    p.drawText(box, Qt::AlignVCenter, b.id.left(7));
+    const int sx = QFontMetrics(p.font()).horizontalAdvance(b.id.left(7)) + theme::z(8);
+    p.setFont(theme::uiFont(11));
+    p.setPen(theme::dim);
+    p.drawText(box.adjusted(sx, 0, -ww - theme::z(8), 0), Qt::AlignVCenter, fm.elidedText(b.author, Qt::ElideRight, box.width() - sx - ww - theme::z(8)));
+    p.setPen(theme::faint);
+    p.drawText(box, Qt::AlignVCenter | Qt::AlignRight, when);
 }
 
 void DiffArea::paintEvent(QPaintEvent *) {
@@ -522,7 +610,7 @@ void DiffArea::paintEvent(QPaintEvent *) {
             p.fillRect(0, top, vw, h, theme::hunkBg);
             p.setFont(theme::monoFont(12));
             p.setPen(QColor(0x7f, 0x9c, 0xc4));
-            p.drawText(QRect((m_split ? numberWidth() : 2 * numberWidth()) + 12 - (m_split || m_wrap ? 0 : sh), top, vw * 4, h), Qt::AlignVCenter, *r.header);
+            p.drawText(QRect((m_split ? numberWidth() : 2 * numberWidth()) + (m_blame ? blameWidth() : 0) + 12 - (m_split || m_wrap ? 0 : sh), top, vw * 4, h), Qt::AlignVCenter, *r.header);
             continue;
         }
         auto paintSide = [&](const DocLine *l, int x0, int width, bool newSide, bool numbersBoth) {
@@ -567,18 +655,13 @@ void DiffArea::paintEvent(QPaintEvent *) {
             paintSide(r.a, 0, half, false, false);
             paintSide(r.b, half, vw - half, true, false);
             p.fillRect(half - 1, top, 1, h, theme::border);
-        } else
-            paintSide(r.a, 0, vw, r.a->t != '-', true);
+        } else {
+            paintSide(r.a, m_blame ? blameWidth() : 0, vw - (m_blame ? blameWidth() : 0), r.a->t != '-', !m_blame); // blame: one number column
+            if (m_blame) paintBlame(p, int(i), top, h);
+        }
     }
 
-    // selected lines: tinted gutter with an accent edge
-    if (!m_split)
-        for (int r : m_sel) {
-            const int top = m_y[r] - sv, h = m_y[r + 1] - m_y[r];
-            if (top + h < 0 || top > vh) continue;
-            p.fillRect(0, top, 2 * numberWidth() + 18, h, QColor(theme::accent.red(), theme::accent.green(), theme::accent.blue(), 70));
-            p.fillRect(2 * numberWidth() + 16, top, 2, h, theme::accent);
-        }
+    if (!m_split) paintSelection(p, sv, vh);
 
     // current hunk marker and the stage/unstage button
     if (m_current >= 0 && m_current < int(m_units.size()) && (m_staging || m_units.size() > 1)) {
@@ -741,7 +824,7 @@ DiffView::DiffView(QWidget *parent) : QWidget(parent) {
     };
     for (auto *b : {m_hunks, m_fullBtn, m_unified, m_splitBtn, m_wrapBtn}) connect(b, &QToolButton::clicked, this, emitOpts);
 
-    m_area = new DiffArea(this);
+    connect(m_area = new DiffArea(this), &DiffArea::blameClicked, this, &DiffView::jumpTo);
     auto *vl = new QVBoxLayout(this);
     vl->setContentsMargins(0, 0, 0, 0);
     vl->setSpacing(0);
@@ -766,7 +849,8 @@ void DiffView::fitToolbar() {
     for (QToolButton *b : {m_hunks, m_fullBtn, m_unified, m_splitBtn, m_wrapBtn}) need += b->minimumWidth() + theme::z(6);
     need += m_mode->isHidden() ? 0 : m_mode->sizeHint().width();
     const bool compact = width() < need;
-    for (QToolButton *b : {m_hunks, m_fullBtn, m_unified, m_splitBtn, m_wrapBtn}) b->setVisible(!compact);
+    for (QToolButton *b : {m_hunks, m_fullBtn, m_unified, m_splitBtn}) b->setVisible(!compact && !m_blameMode); // a blame is the whole file, one column
+    m_wrapBtn->setVisible(!compact);
     m_viewBtn->setVisible(compact);
 }
 
@@ -798,7 +882,15 @@ void DiffView::setDoc(const DiffDoc *doc, bool loading) {
                        .arg(m.path.left(slash + 1).toHtmlEscaped(), m.path.mid(slash + 1).toHtmlEscaped());
     if (!m.oldPath.isEmpty()) html += QStringLiteral("&nbsp;&nbsp;<span style='color:#5c6370'>← %1</span>").arg(m.oldPath.toHtmlEscaped());
     m_path->setText(html);
-    m_stats->setText(loading ? QString()
+    const bool blame = m.blame;
+    m_status->setVisible(!blame);
+    for (QToolButton *b : {m_hunks, m_fullBtn, m_unified, m_splitBtn}) b->setEnabled(!blame); // also in the View menu
+    m_wrapBtn->setEnabled(blame || !m_splitBtn->isChecked());
+    if (blame != m_blameMode) {
+        m_blameMode = blame;
+        fitToolbar();
+    }
+    m_stats->setText(loading || blame ? QString()
                              : QStringLiteral("<span style='color:#4cc26b'>+%1</span>&nbsp;&nbsp;<span style='color:#e5534b'>−%2</span>")
                                    .arg(doc->additions)
                                    .arg(doc->deletions));

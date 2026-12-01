@@ -7,8 +7,9 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QRegularExpression>
 #include <QHash>
+#include <QProcess>
+#include <QRegularExpression>
 #include <QUrl>
 #include <algorithm>
 #include <cstring>
@@ -195,6 +196,21 @@ const char *statusLetter(git_delta_t s) {
     case GIT_DELTA_TYPECHANGE: return "T";
     default: return "M";
     }
+}
+
+// A line as the diff view shows it: no line ending, tabs as 4-column stops.
+QString displayText(const char *data, int size) {
+    QString s = QString::fromUtf8(data, size);
+    while (s.endsWith(QLatin1Char('\n')) || s.endsWith(QLatin1Char('\r'))) s.chop(1);
+    if (!s.contains(QLatin1Char('\t'))) return s;
+    QString e;
+    e.reserve(s.size() + 16);
+    for (QChar ch : s)
+        if (ch == QLatin1Char('\t'))
+            e += QString(4 - (e.size() % 4), QLatin1Char(' '));
+        else
+            e += ch;
+    return e;
 }
 
 // The tree of commit `id`; false when `id` is not a commit.
@@ -659,6 +675,70 @@ QVariantMap details(const QString &root, const QString &id) {
     return out;
 }
 
+// `git blame --porcelain`: per group a "<sha> <old line> <new line> [count]"
+// line, the commit's headers the first time it appears, then a tab and the
+// line itself.
+DiffData blame(const QString &root, const QString &id, const QString &path) {
+    DiffData res = {};
+    res.id = id;
+    res.path = path;
+    res.status = QStringLiteral("B");
+    res.blame = true;
+    if (isImagePath(path)) {
+        res.error = QStringLiteral("An image has no lines to blame.");
+        return res;
+    }
+    QStringList args{QStringLiteral("blame"), QStringLiteral("--porcelain")};
+    if (id != QLatin1String("WIP")) args << id;
+    args << QStringLiteral("--") << path;
+    QProcess p;
+    p.setWorkingDirectory(root);
+    p.start(QStringLiteral("git"), args);
+    if (!p.waitForStarted(5000) || !p.waitForFinished(-1) || p.exitCode()) {
+        res.error = QString::fromUtf8(p.readAllStandardError()).trimmed();
+        if (res.error.isEmpty()) res.error = QStringLiteral("git blame failed");
+        return res;
+    }
+    Hunk h = {};
+    h.header = id == QLatin1String("WIP") ? QStringLiteral("Blame of the working tree") : QStringLiteral("Blame at ") + id.left(7);
+    QHash<QByteArray, int> index;
+    int cur = -1;
+    for (const QByteArray &raw : p.readAllStandardOutput().split('\n')) {
+        if (raw.startsWith('\t')) {
+            if (raw.contains(char(0))) {
+                res.error = QStringLiteral("Binary file, no lines to blame");
+                return res;
+            }
+            if (int(h.lines.size()) >= maxDiffLines) {
+                res.truncated = true;
+                continue;
+            }
+            h.lines.push_back({' ', -1, int(h.lines.size()) + 1, displayText(raw.constData() + 1, int(raw.size()) - 1)});
+            res.blameOf.push_back(cur);
+            continue;
+        }
+        const int sp = raw.indexOf(' ');
+        const QByteArray key = raw.left(sp), value = raw.mid(sp + 1);
+        if ((key.size() == 40 || key.size() == 64) && raw.count(' ') >= 2) { // SHA-1 or SHA-256
+            auto it = index.constFind(key);
+            if (it == index.constEnd()) {
+                it = index.insert(key, int(res.blameCommits.size()));
+                res.blameCommits.push_back({QString::fromLatin1(key), {}, {}, 0});
+            }
+            cur = *it;
+        } else if (cur >= 0 && key == "author")
+            res.blameCommits[cur].author = QString::fromUtf8(value);
+        else if (cur >= 0 && key == "author-time")
+            res.blameCommits[cur].time = value.toLongLong();
+        else if (cur >= 0 && key == "summary")
+            res.blameCommits[cur].summary = QString::fromUtf8(value);
+    }
+    for (BlameCommit &c : res.blameCommits)
+        if (c.id.count(QLatin1Char('0')) == c.id.size()) c.time = 0; // "Not Committed Yet"
+    res.hunks.push_back(std::move(h));
+    return res;
+}
+
 DiffData fileDiff(const QString &root, const QString &id, const QString &path, const QString &oldPath, bool full) {
     DiffData res = {};
     res.id = id;
@@ -734,18 +814,7 @@ DiffData fileDiff(const QString &root, const QString &id, const QString &path, c
             if (git_patch_get_line_in_hunk(&line, p, h, l) != 0) break;
             const char t = line->origin;
             if (t != '+' && t != '-' && t != ' ') continue;
-            QString s = QString::fromUtf8(line->content, int(line->content_len));
-            while (s.endsWith(QLatin1Char('\n')) || s.endsWith(QLatin1Char('\r'))) s.chop(1);
-            if (s.contains(QLatin1Char('\t'))) {
-                QString e;
-                e.reserve(s.size() + 16);
-                for (QChar ch : s)
-                    if (ch == QLatin1Char('\t'))
-                        e += QString(4 - (e.size() % 4), QLatin1Char(' '));
-                    else
-                        e += ch;
-                s = std::move(e);
-            }
+            QString s = displayText(line->content, int(line->content_len));
             out.lines.push_back({t, line->old_lineno, line->new_lineno, std::move(s)});
             if (++total >= maxDiffLines) {
                 res.truncated = true;

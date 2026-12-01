@@ -28,6 +28,7 @@ public:
 signals:
     // changed lines of one hunk to stage/unstage: old line numbers of '-', new of '+'
     void applyHunk(const QSet<int> &del, const QSet<int> &add);
+    void blameClicked(const QString &id); // a blamed line's commit
 
 protected:
     void paintEvent(QPaintEvent *) override;
@@ -67,10 +68,15 @@ private:
     int visualLines(const DocLine *l, int cols) const;
     static std::vector<int> breaks(const QString &text, int cols); // start column of each visual line
     void paintText(QPainter &p, const DocLine &l, int from, int to, qreal x, qreal top, const QColor &markBg) const;
+    void paintBlame(QPainter &p, int row, int top, int h) const;
+    void paintSelection(QPainter &p, int sv, int vh) const;
+    int blameAt(int row) const;
 
     const DiffDoc *m_doc = nullptr;
     bool m_loading = false;
     bool m_split = false, m_wrap = false;
+    bool m_userSplit = false; // the toolbar's choice; a blame shows one column regardless
+    bool m_blame = false;
     std::vector<Row> m_rows;
     std::vector<int> m_y; // top of each row, in pixels; m_y.back() = total height
     QFont m_font, m_bold, m_italic;
@@ -101,6 +107,7 @@ public:
 signals:
     void closeRequested();
     void stepFile(int delta);
+    void jumpTo(const QString &id); // a blamed line clicked: its commit
     void optionsChanged(bool full, bool split, bool wrap);
 
 protected:
@@ -112,4 +119,5 @@ private:
     QLabel *m_status, *m_path, *m_stats, *m_mode;
     QToolButton *m_hunks = 0, *m_fullBtn = 0, *m_unified = 0, *m_splitBtn = 0, *m_wrapBtn = 0, *m_viewBtn = 0;
     bool m_full = false;
+    bool m_blameMode = false;
 };
