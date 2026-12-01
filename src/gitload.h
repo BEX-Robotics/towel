@@ -10,6 +10,7 @@ LoadResult loadRepo(const QString &start);
 QString fingerprint(const QString &root);
 QVariantMap details(const QString &root, const QString &id);
 DiffData fileDiff(const QString &root, const QString &id, const QString &path, const QString &oldPath, bool full);
+DiffData blame(const QString &root, const QString &id, const QString &path); // id WIP: the working tree's file
 QString firstBodyLine(const char *body);
 
 // Working tree state for the commit panel: lists of file maps

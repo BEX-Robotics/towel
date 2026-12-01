@@ -48,6 +48,7 @@ public:
     void watchGitDir(); // inotify on .git so commits/pushes from elsewhere show up while in the background
     void loadDetails(const QString &id);
     void loadDiff(const QString &id, const QString &path, const QString &oldPath, bool full);
+    void loadBlame(const QString &id, const QString &path); // shown as the diff
     void clearDiff();
     void copy(const QString &text);
     QString dateString(qint64 ms) const;
@@ -127,6 +128,7 @@ signals:
     void restoreMessage(const QString &message); // after undoing a commit
 
 private:
+    void loadDoc(std::function<DiffData()> load);
     explicit Repo(QObject *parent = nullptr);
 
     void rebaseThenPush(const QString &tracking, int depth, const QString &fingerprint, bool only);

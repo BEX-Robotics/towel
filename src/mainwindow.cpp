@@ -266,15 +266,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
         }
     });
     connect(m_details, &DetailsPanel::openFile, this, [this](const QVariantMap &f) { showFile(f); });
-    connect(m_details, &DetailsPanel::fileMenu, this, &MainWindow::fileMenu);
-    connect(m_commitPanel, &CommitPanel::fileMenu, this, &MainWindow::fileMenu);
-    connect(m_details, &DetailsPanel::jumpTo, this, [this](const QString &id) {
-        const int i = m_repo->commits()->indexOf(id);
-        if (i >= 0) {
-            closeDiff();
-            m_commits->setCurrent(i);
-        }
-    });
+    connect(m_details, &DetailsPanel::fileMenu, this, [this](const QVariantMap &f, const QPoint &at) { fileMenu(f, at, shownID().section(QStringLiteral(".."), -1)); });
+    connect(m_commitPanel, &CommitPanel::fileMenu, this, [this](const QVariantMap &f, const QPoint &at) { fileMenu(f, at, QStringLiteral("WIP")); });
+    connect(m_diff, &DiffView::jumpTo, this, &MainWindow::jumpTo);
+    connect(m_details, &DetailsPanel::jumpTo, this, &MainWindow::jumpTo);
     connect(m_details, &DetailsPanel::editMessage, this, &MainWindow::editMessage);
     connect(m_diff, &DiffView::closeRequested, this, &MainWindow::closeDiff);
     connect(m_diff, &DiffView::stepFile, this, &MainWindow::stepFile);
@@ -551,7 +546,10 @@ void MainWindow::onLoaded() {
     else
         m_repo->loadDetails(shownID());
     if (!m_search->text().trimmed().isEmpty()) m_repo->commits()->search(m_search->text());
-    if (!m_openFile.isEmpty() && m_openMode.isEmpty())
+    if (!m_openFile.isEmpty() && !m_blameID.isEmpty()) {
+        m_diff->area()->keepPlace();
+        if (m_blameID != QLatin1String("WIP")) m_repo->loadBlame(m_blameID, m_openFile.value("path").toString()); // WIP: onStatus does
+    } else if (!m_openFile.isEmpty() && m_openMode.isEmpty())
         m_repo->loadDiff(shownID(), m_openFile.value("path").toString(), m_openFile.value("oldPath").toString(), m_full);
     if (m_center->currentWidget() == m_commits) m_commits->setFocus();
 }
@@ -572,11 +570,21 @@ void MainWindow::onCurrentChanged(int row) {
     }
 }
 
-// Right-click on a file in a commit's or the working tree's list.
-void MainWindow::fileMenu(const QVariantMap &file, const QPoint &globalPos) {
+// A parent chip or a blamed line: select that commit.
+void MainWindow::jumpTo(const QString &id) {
+    const int i = m_repo->commits()->indexOf(id);
+    if (i < 0) return;
+    closeDiff();
+    m_commits->setCurrent(i);
+}
+
+// Right-click on a file in a commit's (`id`) or the working tree's (WIP) list.
+void MainWindow::fileMenu(const QVariantMap &file, const QPoint &globalPos, const QString &id) {
     const QString path = file.value("path").toString();
     QMenu menu(this);
     menu.addAction(QStringLiteral("File history"), this, [this, path] { m_search->setText(QStringLiteral("file:") + path); });
+    QAction *blame = menu.addAction(QStringLiteral("Blame"), this, [this, file, id] { showBlame(file, id); });
+    blame->setEnabled(file.value("status").toString() != QLatin1String("D") && !file.value("untracked").toBool() && !path.endsWith(QLatin1Char('/')));
     menu.addAction(QStringLiteral("Copy path"), this, [this, path] { m_repo->copy(path); });
     menu.exec(globalPos);
 }
@@ -604,7 +612,22 @@ void MainWindow::setCompare(const QString &id) {
         m_repo->loadDetails(shownID());
 }
 
+// Who last changed each line of a file, at commit `id` or in the working tree (WIP).
+void MainWindow::showBlame(const QVariantMap &f, const QString &id) {
+    const QString path = f.value("path").toString();
+    m_openFile = f;
+    m_openMode.clear();
+    m_blameID = id;
+    m_details->setOpenPath(id == QLatin1String("WIP") ? QString() : path);
+    m_commitPanel->setOpenFile(QString(), QString());
+    m_diff->area()->setStaging(0);
+    m_diff->setModeLabel(QStringLiteral("Blame"));
+    m_center->setCurrentWidget(m_diff);
+    m_repo->loadBlame(id, path);
+}
+
 void MainWindow::showFile(const QVariantMap &f, const QString &mode) {
+    m_blameID.clear();
     const bool reload = !m_openFile.isEmpty() && mode == m_openMode && f.value("path") == m_openFile.value("path");
     if (reload) m_diff->area()->keepPlace();
     m_diff->area()->setStaging(mode == QLatin1String("unstaged") ? 1 : mode == QLatin1String("staged") ? 2
@@ -630,6 +653,10 @@ void MainWindow::showFile(const QVariantMap &f, const QString &mode) {
 // panel and keep the open diff sensible.
 void MainWindow::onStatus() {
     m_commitPanel->setStatus(m_repo->status());
+    if (m_blameID == QLatin1String("WIP")) { // staged or committed lines
+        m_diff->area()->keepPlace();
+        m_repo->loadBlame(m_blameID, m_openFile.value("path").toString());
+    }
     if (m_openMode.isEmpty() || m_openFile.isEmpty()) return;
     const QVariantList files = m_commitPanel->files(m_openMode);
     const QString path = m_openFile.value("path").toString();
@@ -917,6 +944,7 @@ void MainWindow::closeDiff() {
     if (m_openFile.isEmpty()) return;
     m_openFile.clear();
     m_openMode.clear();
+    m_blameID.clear();
     m_details->setOpenPath(QString());
     m_commitPanel->setOpenFile(QString(), QString());
     m_repo->clearDiff();
@@ -931,7 +959,10 @@ void MainWindow::stepFile(int delta) {
     for (int k = 0; k < files.size(); ++k)
         if (files[k].toMap().value("path") == m_openFile.value("path")) i = k;
     i = std::clamp(i + delta, 0, int(files.size()) - 1);
-    showFile(files[i].toMap(), m_openMode);
+    if (m_blameID.isEmpty() || files[i].toMap().value("status").toString() == QLatin1String("D")) // a deleted file has no blame
+        showFile(files[i].toMap(), m_openMode);
+    else if (m_blameID != QLatin1String("WIP")) // the working tree's blame has no list to step through
+        showBlame(files[i].toMap(), m_blameID);
 }
 
 void MainWindow::openDialog() {
@@ -1038,6 +1069,7 @@ void MainWindow::runDemo() {
             else if (step.startsWith(QLatin1String("pushto:"))) m_repo->pushPart(arg, false);
             else if (step.startsWith(QLatin1String("pushonly:"))) m_repo->pushPart(arg, true);
             else if (step.startsWith(QLatin1String("compare:"))) setCompare(arg); // full sha or WIP, as a Ctrl+click
+            else if (step.startsWith(QLatin1String("blame:"))) showBlame({{"path", arg}}, shownID().section(QStringLiteral(".."), -1));
             else if (step.startsWith(QLatin1String("pick:")))
                 gitThen(QStringLiteral("Cherry-pick"), {QStringLiteral("cherry-pick"), arg}, {}, {}, {}, QStringLiteral("cherry-pick"));
             else if (step.startsWith(QLatin1String("mixed:")))

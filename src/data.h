@@ -80,10 +80,18 @@ struct Hunk {
     std::vector<DLine> lines;
 };
 
+// One commit in a blame: the line's last change.
+struct BlameCommit {
+    QString id, author, summary;
+    qint64 time = 0; // seconds; 0 for lines not committed yet
+};
+
 struct DiffData {
     QString error;
     QString id, path, oldPath, status;
-    bool binary = false, image = false, truncated = false;
+    bool binary = false, image = false, truncated = false, blame = false;
     QImage oldImage, newImage;
     std::vector<Hunk> hunks;
+    std::vector<BlameCommit> blameCommits; // a blame instead of a diff: the file whole, one hunk,
+    std::vector<int> blameOf;              // and per line its index in blameCommits
 };

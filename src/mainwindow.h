@@ -93,7 +93,10 @@ private:
     QString shownID() const; // the selected commit, or "older..newer" while comparing
     void setCompare(const QString &id);
     void onCurrentChanged(int row);
-    void fileMenu(const QVariantMap &file, const QPoint &globalPos);
+    void fileMenu(const QVariantMap &file, const QPoint &globalPos, const QString &id);
+    void showBlame(const QVariantMap &file, const QString &id);
+    void jumpTo(const QString &id);
+    QString m_blameID; // the open file shows its blame at this commit (or WIP) instead of a diff
     QTimer *m_detailsTimer = nullptr;
     QVariantMap m_openFile;
     QString m_openMode; // "" (commit file), "unstaged" or "staged"
