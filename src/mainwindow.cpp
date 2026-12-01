@@ -4,6 +4,7 @@
 #include "commitview.h"
 #include "conflictview.h"
 #include "diffview.h"
+#include "palette.h"
 #include "panels.h"
 #include "rebaseview.h"
 #include "repotabs.h"
@@ -156,6 +157,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
     m_center->addWidget(m_empty);
     m_rebase = new RebaseView(m_center);
     m_center->addWidget(m_rebase);
+    m_palette = new CommandPalette(this, [this] { return paletteCommands(); });
     m_conflict = new ConflictView(m_center);
     m_center->addWidget(m_conflict);
     connect(m_conflict, &ConflictView::closeRequested, this, [this] { m_center->setCurrentWidget(m_commits); });
@@ -1084,6 +1086,43 @@ void MainWindow::onRepoError() {
     }
 }
 
+// Everything the palette offers: the window's commands, then each local
+// branch to check out and each recent repository to open.
+std::vector<PaletteCommand> MainWindow::paletteCommands() {
+    std::vector<PaletteCommand> c{
+        {QStringLiteral("Fetch"), {}, [this] { m_repo->fetch(); }},
+        {QStringLiteral("Pull"), {}, [this] { m_repo->pull(); }},
+        {QStringLiteral("Push"), {}, [this] { m_repo->push(false); }},
+        {QStringLiteral("Undo"), QStringLiteral("Ctrl+Z"), [this] { m_repo->undo(); }},
+        {QStringLiteral("Redo"), QStringLiteral("Ctrl+Shift+Z"), [this] { m_repo->redo(); }},
+        {QStringLiteral("Refresh"), QStringLiteral("F5"), [this] { m_repo->refresh(); }},
+        {QStringLiteral("Stash changes"), {}, [this] { stashChanges(); }},
+        {QStringLiteral("Search history"), QStringLiteral("Ctrl+F"), [this] { m_search->setFocus(); }},
+        {QStringLiteral("Open repository…"), QStringLiteral("Ctrl+O"), [this] { openDialog(); }},
+        {QStringLiteral("Clone repository…"), {}, [this] { cloneDialog(); }},
+        {QStringLiteral("New repository…"), {}, [this] { initDialog(); }},
+        {QStringLiteral("Next tab"), QStringLiteral("Ctrl+Tab"), [this] { m_tabs->step(1); }},
+        {QStringLiteral("Previous tab"), QStringLiteral("Ctrl+Shift+Tab"), [this] { m_tabs->step(-1); }},
+        {QStringLiteral("Close tab"), QStringLiteral("Ctrl+W"), [this] { m_tabs->closeCurrent(); }},
+        {QStringLiteral("Show all branches"), {}, [this] { m_repo->clearGraphFilter(); }},
+        {QStringLiteral("Zoom in"), QStringLiteral("Ctrl++"), [this] { zoomBy(1); }},
+        {QStringLiteral("Zoom out"), QStringLiteral("Ctrl+-"), [this] { zoomBy(-1); }},
+        {QStringLiteral("Reset zoom"), QStringLiteral("Ctrl+0"), [this] { zoomBy(0); }},
+        {QStringLiteral("Quit"), QStringLiteral("Ctrl+Q"), [] { qApp->quit(); }},
+    };
+    const bool onWork = m_selectedID == QLatin1String("WIP") || m_selectedID.isEmpty(); // then from HEAD, by its name: no git read here
+    const QString here = !onWork ? m_selectedID : m_repo->head() == QLatin1String("(no commits)") ? QString() : m_repo->head();
+    if (!here.isEmpty()) c.push_back({QStringLiteral("New branch here…"), onWork ? here : here.left(7), [this, here] { createBranch(here); }});
+    for (const QVariant &v : m_repo->branches()) {
+        const QVariantMap b = v.toMap();
+        if (b.value("current").toBool()) continue;
+        c.push_back({QStringLiteral("Check out ") + b.value("name").toString(), b.value("kind").toString(), [this, b] { checkout(b); }});
+    }
+    for (const QString &path : QSettings().value("recentRepos").toStringList())
+        if (path != m_repo->path()) c.push_back({QStringLiteral("Open ") + QDir(path).dirName(), QDir::toNativeSeparators(path), [this, path] { openRepo(path); }});
+    return c;
+}
+
 // Another repository, from a tab or anywhere else: each keeps the commit that
 // was selected in it. Not while a git command runs: its result and undo entry
 // belong to the repository it started in.
@@ -1096,6 +1135,7 @@ void MainWindow::switchRepo(const QString &path) {
     }
     if (!m_repo->openingOther()) m_tabSelection.insert(m_repo->path(), m_selectedID); // what is shown, not a switch still loading
     if (m_center->currentWidget() == m_conflict) m_center->setCurrentWidget(m_commits); // a resolver belongs to its repository
+    m_palette->hide();                                                                  // its commands were the old repository's
     m_selectedID = m_tabSelection.value(path);
     m_compareWith.clear();
     closeDiff();
@@ -1275,6 +1315,8 @@ void MainWindow::demoStep(const QString &step) {
         m_conflict->chooseConflict(arg.section(QLatin1Char(':'), 0, 0).toInt(), arg.section(QLatin1Char(':'), 1).toInt());
     else if (step == QLatin1String("savec"))
         m_conflict->saveNow();
+    else if (step.startsWith(QLatin1String("palette:"))) // palette:text opens it with text typed
+        m_palette->open(paletteCommands(), arg);
     else if (step.startsWith(QLatin1String("blame:"))) showBlame({{"path", arg}}, shownID().section(QStringLiteral(".."), -1));
     else if (step.startsWith(QLatin1String("pick:")))
         gitThen(QStringLiteral("Cherry-pick"), {QStringLiteral("cherry-pick"), arg}, {}, {}, {}, QStringLiteral("cherry-pick"));

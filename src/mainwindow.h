@@ -2,6 +2,7 @@
 #include <QHash>
 #include <QMainWindow>
 #include <QVariantMap>
+#include <vector>
 
 namespace theme {
 enum class Icon;
@@ -16,6 +17,8 @@ class QPlainTextEdit;
 class QSplitter;
 class QStackedWidget;
 class Cloner;
+struct PaletteCommand;
+class CommandPalette;
 class CommitView;
 class ConflictView;
 class DiffView;
@@ -109,10 +112,12 @@ private:
     QString graphNote() const;
     void openRepo(const QString &dir);
     void switchRepo(const QString &path);
+    std::vector<PaletteCommand> paletteCommands();
     void onRepoError();
     void addRepoTabs(QWidget *bar, QHBoxLayout *h);
     RepoTabs *m_tabs = 0;
     ConflictView *m_conflict = 0;
+    CommandPalette *m_palette = 0;
     QHash<QString, QString> m_tabSelection; // repository path -> the commit selected there
     void cloneDialog();
     void onCloned(bool ok, const QString &dirOrError);
