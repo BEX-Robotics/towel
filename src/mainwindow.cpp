@@ -5,6 +5,7 @@
 #include "diffview.h"
 #include "panels.h"
 #include "rebaseview.h"
+#include "repotabs.h"
 #include "repo.h"
 #include "startrepo.h"
 #include "theme.h"
@@ -196,12 +197,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
     connect(m_repo, &Repo::loadingChanged, this, [this] {
         if (m_repo->loading() && !m_repo->isOpen()) m_emptyMsg->setText(QStringLiteral("Reading history…"));
     });
-    connect(m_repo, &Repo::errorChanged, this, [this] {
-        if (!m_repo->error().isEmpty() && !m_repo->isOpen()) {
-            m_emptyMsg->setText(m_repo->error());
-            m_center->setCurrentWidget(m_empty);
-        }
-    });
+    connect(m_repo, &Repo::errorChanged, this, &MainWindow::onRepoError);
     connect(m_repo, &Repo::detailsChanged, this, [this] {
         const QVariantMap d = m_repo->details();
         const int row = m_repo->commits()->indexOf(d.value("id").toString());
@@ -377,6 +373,16 @@ void MainWindow::recentMenu() {
     menu.exec(m_repoBtn->mapToGlobal(QPoint(0, m_repoBtn->height())));
 }
 
+// The open repositories' tabs, and + for another one.
+void MainWindow::addRepoTabs(QWidget *bar, QHBoxLayout *h) {
+    m_tabs = new RepoTabs(bar);
+    connect(m_tabs, &RepoTabs::switchTo, this, &MainWindow::switchRepo);
+    h->addWidget(m_tabs, 0, Qt::AlignBottom);
+    m_repoBtn = button(QStringLiteral("+"), QStringLiteral("Open another repository: recent ones, open, clone, new · Ctrl+O"), bar);
+    connect(m_repoBtn, &QPushButton::clicked, this, &MainWindow::recentMenu);
+    h->addWidget(m_repoBtn);
+}
+
 QWidget *MainWindow::buildTopBar() {
     auto *bar = new QWidget(this);
     bar->setFixedHeight(theme::z(46));
@@ -385,9 +391,7 @@ QWidget *MainWindow::buildTopBar() {
     h->setContentsMargins(12, 0, 12, 0);
     h->setSpacing(8);
     h->addWidget(new Logo(24, bar));
-    m_repoBtn = button(QStringLiteral("Open repository…"), QStringLiteral("Ctrl+O"), bar);
-    connect(m_repoBtn, &QPushButton::clicked, this, &MainWindow::recentMenu);
-    h->addWidget(m_repoBtn);
+    addRepoTabs(bar, h);
     m_branch = new QLabel(bar);
     m_branch->setTextFormat(Qt::RichText);
     m_branch->setStyleSheet(QStringLiteral("background:#272b33; border-radius:13px; padding:4px 12px;"));
@@ -514,8 +518,7 @@ void MainWindow::updateBranchChip() {
 
 void MainWindow::onLoaded() {
     setWindowTitle(m_repo->name() + QStringLiteral(" — Towel"));
-    m_repoBtn->setText(m_repo->name());
-    m_repoBtn->setToolTip(m_repo->path() + QStringLiteral("\nClick for recent repositories · Ctrl+O to open another"));
+    m_tabs->showRepo(m_repo->path(), m_repo->name());
     {
         QSettings st;
         QStringList recent = st.value("recentRepos").toStringList();
@@ -1006,12 +1009,36 @@ QHBoxLayout *MainWindow::buildStartButtons() {
     return row;
 }
 
-void MainWindow::openRepo(const QString &dir) {
-    m_selectedID.clear();
+void MainWindow::onRepoError() {
+    if (m_repo->error().isEmpty()) return;
+    if (!m_repo->isOpen()) {
+        m_emptyMsg->setText(m_repo->error());
+        m_center->setCurrentWidget(m_empty);
+    } else { // another repository didn't open (or this one stopped reading): stay on this one
+        m_tabs->loadFailed();
+        m_selectedID = m_tabSelection.value(m_repo->path(), m_selectedID);
+        QMessageBox::warning(this, QStringLiteral("Towel"), m_repo->error());
+    }
+}
+
+// Another repository, from a tab or anywhere else: each keeps the commit that
+// was selected in it. Not while a git command runs: its result and undo entry
+// belong to the repository it started in.
+void MainWindow::switchRepo(const QString &path) {
+    if (m_repo->opRunning() || m_repo->indexBusy()) {
+        m_tabs->loadFailed();
+        const QString what = m_repo->opRunning() ? QStringLiteral("\"%1\"").arg(m_repo->opLabel()) : QStringLiteral("staging");
+        QTimer::singleShot(0, this, [this, what] { QMessageBox::information(this, QStringLiteral("Busy"), QStringLiteral("Wait for %1 to finish first.").arg(what)); });
+        return;
+    }
+    if (!m_repo->openingOther()) m_tabSelection.insert(m_repo->path(), m_selectedID); // what is shown, not a switch still loading
+    m_selectedID = m_tabSelection.value(path);
     m_compareWith.clear();
     closeDiff();
-    m_repo->open(dir);
+    m_repo->open(path);
 }
+
+void MainWindow::openRepo(const QString &dir) { switchRepo(QDir::cleanPath(QDir(dir).absolutePath())); }
 
 // A clone runs behind a small modal window with its progress and Cancel, so
 // nothing else (another repository, a second clone) starts meanwhile.
@@ -1174,6 +1201,10 @@ void MainWindow::demoStep(const QString &step) {
     else if (step.startsWith(QLatin1String("compare:"))) setCompare(arg); // full sha or WIP, as a Ctrl+click
     else if (step.startsWith(QLatin1String("hide:")) || step.startsWith(QLatin1String("solo:"))) // hide:refs/heads/x
         step.startsWith(QLatin1String("hide:")) ? m_repo->setRefHidden(arg, true) : m_repo->setRefSolo(arg, true);
+    else if (step.startsWith(QLatin1String("repo:"))) // repo:/path opens it in a new tab, tab:n switches
+        openRepo(arg);
+    else if (step.startsWith(QLatin1String("tab:")))
+        switchRepo(m_tabs->pathAt(arg.toInt()));
     else if (step.startsWith(QLatin1String("blame:"))) showBlame({{"path", arg}}, shownID().section(QStringLiteral(".."), -1));
     else if (step.startsWith(QLatin1String("pick:")))
         gitThen(QStringLiteral("Cherry-pick"), {QStringLiteral("cherry-pick"), arg}, {}, {}, {}, QStringLiteral("cherry-pick"));

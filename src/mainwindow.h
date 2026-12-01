@@ -1,4 +1,5 @@
 #pragma once
+#include <QHash>
 #include <QMainWindow>
 #include <QVariantMap>
 
@@ -22,6 +23,7 @@ class Sidebar;
 class Repo;
 class CommitPanel;
 class RebaseView;
+class RepoTabs;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -103,6 +105,11 @@ private:
     void addGraphFilterActions(QMenu &menu, const QVariantMap &e);
     QString graphNote() const;
     void openRepo(const QString &dir);
+    void switchRepo(const QString &path);
+    void onRepoError();
+    void addRepoTabs(QWidget *bar, QHBoxLayout *h);
+    RepoTabs *m_tabs = 0;
+    QHash<QString, QString> m_tabSelection; // repository path -> the commit selected there
     void cloneDialog();
     void onCloned(bool ok, const QString &dirOrError);
     void initDialog();
