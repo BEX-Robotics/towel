@@ -99,6 +99,7 @@ private:
     void fileMenu(const QVariantMap &file, const QPoint &globalPos, const QString &id);
     void showBlame(const QVariantMap &file, const QString &id);
     void jumpTo(const QString &id);
+    void demoStep(const QString &step);
     void addGraphFilterActions(QMenu &menu, const QVariantMap &e);
     QString graphNote() const;
     void openRepo(const QString &dir);
