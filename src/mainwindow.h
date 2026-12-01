@@ -93,6 +93,7 @@ private:
     QString shownID() const; // the selected commit, or "older..newer" while comparing
     void setCompare(const QString &id);
     void onCurrentChanged(int row);
+    void fileMenu(const QVariantMap &file, const QPoint &globalPos);
     QTimer *m_detailsTimer = nullptr;
     QVariantMap m_openFile;
     QString m_openMode; // "" (commit file), "unstaged" or "staged"

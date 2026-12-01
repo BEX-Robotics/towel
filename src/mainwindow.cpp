@@ -266,6 +266,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
         }
     });
     connect(m_details, &DetailsPanel::openFile, this, [this](const QVariantMap &f) { showFile(f); });
+    connect(m_details, &DetailsPanel::fileMenu, this, &MainWindow::fileMenu);
+    connect(m_commitPanel, &CommitPanel::fileMenu, this, &MainWindow::fileMenu);
     connect(m_details, &DetailsPanel::jumpTo, this, [this](const QString &id) {
         const int i = m_repo->commits()->indexOf(id);
         if (i >= 0) {
@@ -404,6 +406,7 @@ QWidget *MainWindow::buildTopBar() {
     m_search->setPlaceholderText(QStringLiteral("⌕  Search message, author, SHA, branch   ·   Ctrl+F"));
     m_search->setFixedWidth(theme::z(440));
     m_search->setClearButtonEnabled(true);
+    m_search->setToolTip(QStringLiteral("Messages, authors, SHAs and branches.\nfile:path  the file's history (or right-click a file)\ncode:text  the commits that added or removed the text"));
     h->addWidget(m_search);
     m_hitLabel = new QLabel(bar);
     m_hitLabel->setFont(theme::uiFont(12));
@@ -567,6 +570,15 @@ void MainWindow::onCurrentChanged(int row) {
         m_right->setCurrentWidget(m_details);
         m_detailsTimer->start();
     }
+}
+
+// Right-click on a file in a commit's or the working tree's list.
+void MainWindow::fileMenu(const QVariantMap &file, const QPoint &globalPos) {
+    const QString path = file.value("path").toString();
+    QMenu menu(this);
+    menu.addAction(QStringLiteral("File history"), this, [this, path] { m_search->setText(QStringLiteral("file:") + path); });
+    menu.addAction(QStringLiteral("Copy path"), this, [this, path] { m_repo->copy(path); });
+    menu.exec(globalPos);
 }
 
 QString MainWindow::shownID() const {

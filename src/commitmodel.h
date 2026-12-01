@@ -20,7 +20,7 @@ struct RefGroup {
 class CommitModel : public QObject {
     Q_OBJECT
 public:
-    explicit CommitModel(QObject *parent = nullptr) : QObject(parent) {}
+    explicit CommitModel(QObject *parent = nullptr);
     ~CommitModel() override;
 
     void setData(const QString &root, LoadResult &res);
@@ -45,7 +45,8 @@ public:
     int indexOf(const QString &id) const;
     QString idAt(int i) const { return row(i) ? m_rows[i].id() : QString(); }
 
-    // Background search over messages, authors, SHAs and refs.
+    // Background search over messages, authors, SHAs and refs; "file:path"
+    // finds a file's history, "code:text" the commits adding or removing text.
     void search(const QString &q);
     bool searching() const { return m_searching; }
     bool isHit(int i) const { return !m_searching || (i < int(m_hits.size()) && m_hits[i]); }
@@ -87,4 +88,7 @@ private:
     QList<int> m_hitList;
     bool m_searching = false;
     quint64 m_searchGen = 0;
+    std::shared_ptr<std::atomic<quint64>> m_searchLive = std::make_shared<std::atomic<quint64>>(0); // m_searchGen, for workers
+    void searchLog(const QString &q, quint64 gen);
+    void applyHits(quint64 gen, std::vector<char> hits);
 };

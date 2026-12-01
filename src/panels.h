@@ -94,11 +94,13 @@ public:
 signals:
     void fileClicked(const QVariantMap &file);
     void actionClicked(const QVariantMap &file);
+    void menuRequested(const QVariantMap &file, const QPoint &globalPos);
 
 protected:
     void paintEvent(QPaintEvent *) override;
     void mousePressEvent(QMouseEvent *) override;
     void mouseDoubleClickEvent(QMouseEvent *) override;
+    void contextMenuEvent(QContextMenuEvent *) override;
     bool event(QEvent *) override;
     void mouseMoveEvent(QMouseEvent *) override;
     void leaveEvent(QEvent *) override;
@@ -119,6 +121,7 @@ public:
 
 signals:
     void openFile(const QVariantMap &file);
+    void fileMenu(const QVariantMap &file, const QPoint &globalPos);
     void jumpTo(const QString &id);
     void editMessage();
 
