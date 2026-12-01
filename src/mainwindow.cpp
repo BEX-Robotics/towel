@@ -1138,51 +1138,7 @@ void MainWindow::runDemo() {
     // TOWEL_DEMO_SCRIPT="stage:a.txt;open:staged:a.txt;key:jjs;commit:message" runs steps 900 ms apart
     const QStringList steps = qEnvironmentVariable("TOWEL_DEMO_SCRIPT").split(QLatin1Char(';'), Qt::SkipEmptyParts);
     for (int k = 0; k < steps.size(); ++k) {
-        QTimer::singleShot(1500 + 900 * k, this, [this, step = steps[k]] {
-            const QString arg = step.section(QLatin1Char(':'), 1);
-            if (step.startsWith(QLatin1String("stage:")))
-                m_repo->stage({arg});
-            else if (step.startsWith(QLatin1String("unstage:")))
-                m_repo->unstage({arg});
-            else if (step == QLatin1String("stageall"))
-                m_repo->stageAll();
-            else if (step == QLatin1String("undo"))
-                m_repo->undo();
-            else if (step.startsWith(QLatin1String("rebase:")))
-                startRebase(arg); // then key: steps go to the list
-            else if (step == QLatin1String("rebasego"))
-                m_rebase->findChildren<QPushButton *>().last()->click();
-            else if (step.startsWith(QLatin1String("pushto:"))) m_repo->pushPart(arg, false);
-            else if (step.startsWith(QLatin1String("pushonly:"))) m_repo->pushPart(arg, true);
-            else if (step.startsWith(QLatin1String("compare:"))) setCompare(arg); // full sha or WIP, as a Ctrl+click
-            else if (step.startsWith(QLatin1String("hide:")) || step.startsWith(QLatin1String("solo:"))) // hide:refs/heads/x
-                step.startsWith(QLatin1String("hide:")) ? m_repo->setRefHidden(arg, true) : m_repo->setRefSolo(arg, true);
-            else if (step.startsWith(QLatin1String("blame:"))) showBlame({{"path", arg}}, shownID().section(QStringLiteral(".."), -1));
-            else if (step.startsWith(QLatin1String("pick:")))
-                gitThen(QStringLiteral("Cherry-pick"), {QStringLiteral("cherry-pick"), arg}, {}, {}, {}, QStringLiteral("cherry-pick"));
-            else if (step.startsWith(QLatin1String("mixed:")))
-                gitThen(QStringLiteral("Reset (mixed)"), {QStringLiteral("reset"), QStringLiteral("--mixed"), arg}, {}, {}, {}, QStringLiteral("reset"), QStringLiteral("--mixed"));
-            else if (step.startsWith(QLatin1String("checkout:"))) // checkout:remote:origin/x
-                checkout({{"kind", arg.section(QLatin1Char(':'), 0, 0)}, {"name", arg.section(QLatin1Char(':'), 1)}});
-            else if (step == QLatin1String("redo")) m_repo->redo();
-            else if (step.startsWith(QLatin1String("amend:")))
-                m_repo->commit(arg, true);
-            else if (step == QLatin1String("unstageall"))
-                m_repo->unstageAll();
-            else if (step.startsWith(QLatin1String("commit:")))
-                m_repo->commit(arg, false);
-            else if (step.startsWith(QLatin1String("rows:"))) // rows:4-9 selects diff rows (header rows count)
-                m_diff->area()->selectRows(arg.section(QLatin1Char('-'), 0, 0).toInt(), arg.section(QLatin1Char('-'), 1).toInt());
-            else if (step.startsWith(QLatin1String("zoom:")))
-                zoomBy(arg.toInt());                         // zoom:3 = three Ctrl+scroll notches
-            else if (step.startsWith(QLatin1String("key:"))) // e.g. key:jjs: keystrokes into the diff
-                sendDemoKeys(arg);
-            else if (step.startsWith(QLatin1String("open:"))) {
-                const QString mode = arg.section(QLatin1Char(':'), 0, 0), path = arg.section(QLatin1Char(':'), 1);
-                for (const QVariant &v : m_commitPanel->files(mode))
-                    if (v.toMap().value("path").toString() == path) showFile(v.toMap(), mode);
-            }
-        });
+        QTimer::singleShot(1500 + 900 * k, this, [this, step = steps[k]] { demoStep(step); });
     }
     const QString row = qEnvironmentVariable("TOWEL_DEMO_ROW");
     const QString file = qEnvironmentVariable("TOWEL_DEMO_FILE");
@@ -1196,4 +1152,51 @@ void MainWindow::runDemo() {
                 if (files.size() > file.toInt()) showFile(files[file.toInt()].toMap());
             });
     });
+}
+
+// One step of TOWEL_DEMO_SCRIPT, as listed in CLAUDE.md.
+void MainWindow::demoStep(const QString &step) {
+    const QString arg = step.section(QLatin1Char(':'), 1);
+    if (step.startsWith(QLatin1String("stage:")))
+        m_repo->stage({arg});
+    else if (step.startsWith(QLatin1String("unstage:")))
+        m_repo->unstage({arg});
+    else if (step == QLatin1String("stageall"))
+        m_repo->stageAll();
+    else if (step == QLatin1String("undo"))
+        m_repo->undo();
+    else if (step.startsWith(QLatin1String("rebase:")))
+        startRebase(arg); // then key: steps go to the list
+    else if (step == QLatin1String("rebasego"))
+        m_rebase->findChildren<QPushButton *>().last()->click();
+    else if (step.startsWith(QLatin1String("pushto:"))) m_repo->pushPart(arg, false);
+    else if (step.startsWith(QLatin1String("pushonly:"))) m_repo->pushPart(arg, true);
+    else if (step.startsWith(QLatin1String("compare:"))) setCompare(arg); // full sha or WIP, as a Ctrl+click
+    else if (step.startsWith(QLatin1String("hide:")) || step.startsWith(QLatin1String("solo:"))) // hide:refs/heads/x
+        step.startsWith(QLatin1String("hide:")) ? m_repo->setRefHidden(arg, true) : m_repo->setRefSolo(arg, true);
+    else if (step.startsWith(QLatin1String("blame:"))) showBlame({{"path", arg}}, shownID().section(QStringLiteral(".."), -1));
+    else if (step.startsWith(QLatin1String("pick:")))
+        gitThen(QStringLiteral("Cherry-pick"), {QStringLiteral("cherry-pick"), arg}, {}, {}, {}, QStringLiteral("cherry-pick"));
+    else if (step.startsWith(QLatin1String("mixed:")))
+        gitThen(QStringLiteral("Reset (mixed)"), {QStringLiteral("reset"), QStringLiteral("--mixed"), arg}, {}, {}, {}, QStringLiteral("reset"), QStringLiteral("--mixed"));
+    else if (step.startsWith(QLatin1String("checkout:"))) // checkout:remote:origin/x
+        checkout({{"kind", arg.section(QLatin1Char(':'), 0, 0)}, {"name", arg.section(QLatin1Char(':'), 1)}});
+    else if (step == QLatin1String("redo")) m_repo->redo();
+    else if (step.startsWith(QLatin1String("amend:")))
+        m_repo->commit(arg, true);
+    else if (step == QLatin1String("unstageall"))
+        m_repo->unstageAll();
+    else if (step.startsWith(QLatin1String("commit:")))
+        m_repo->commit(arg, false);
+    else if (step.startsWith(QLatin1String("rows:"))) // rows:4-9 selects diff rows (header rows count)
+        m_diff->area()->selectRows(arg.section(QLatin1Char('-'), 0, 0).toInt(), arg.section(QLatin1Char('-'), 1).toInt());
+    else if (step.startsWith(QLatin1String("zoom:")))
+        zoomBy(arg.toInt());                         // zoom:3 = three Ctrl+scroll notches
+    else if (step.startsWith(QLatin1String("key:"))) // e.g. key:jjs: keystrokes into the diff
+        sendDemoKeys(arg);
+    else if (step.startsWith(QLatin1String("open:"))) {
+        const QString mode = arg.section(QLatin1Char(':'), 0, 0), path = arg.section(QLatin1Char(':'), 1);
+        for (const QVariant &v : m_commitPanel->files(mode))
+            if (v.toMap().value("path").toString() == path) showFile(v.toMap(), mode);
+    }
 }
