@@ -9,10 +9,14 @@
 #include <QDirIterator>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLocale>
 #include <QMutex>
 #include <QProcess>
 #include <QSettings>
+#include <QTimer>
 #include <QUrl>
 #include <QtConcurrent/QtConcurrentRun>
 #ifdef __GLIBC__
@@ -276,7 +280,7 @@ void Repo::open(const QString &pathOrURL) {
         m_path = res.root;
         m_filter = res.filter;
         m_name = res.name;
-        if (switched) watchGitDir();
+        if (switched) onSwitched();
         m_head = res.head;
         m_detached = res.detached;
         m_branch = res.currentBranch;
@@ -327,6 +331,51 @@ void Repo::saveGraphFilter(const GraphFilter &f) {
     s.endGroup();
     m_filter = f; // a second change before the reload lands builds on this one
     refresh();    // the load reads it back and redraws
+}
+
+// Open pull requests of the repository's GitHub remote, through the gh tool
+// (its login, its idea of which remote is the GitHub one). Read when a
+// repository opens and on Fetch; no gh, no GitHub remote or no login: none.
+// gh runs asynchronously, one at a time: a slow network holds no thread.
+void Repo::loadPulls() {
+    if (m_path.isEmpty() || (m_pullsProc && m_pullsProc->property("root") == m_path)) return;
+    if (m_pullsProc) m_pullsProc->kill(); // the previous repository's; its finish is ignored below
+    auto *p = m_pullsProc = new QProcess(this);
+    p->setProperty("root", m_path);
+    p->setWorkingDirectory(m_path);
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("GH_PROMPT_DISABLED"), QStringLiteral("1"));
+    p->setProcessEnvironment(env);
+    connect(p, &QProcess::finished, this, [this, p](int code, QProcess::ExitStatus st) {
+        p->deleteLater();
+        if (m_pullsProc == p) m_pullsProc = 0;
+        if (st != QProcess::NormalExit || code || p->property("root") != m_path) return;
+        QVariantList out;
+        for (const QJsonValue &v : QJsonDocument::fromJson(p->readAllStandardOutput()).array()) {
+            const QJsonObject o = v.toObject();
+            out << QVariantMap{{"kind", "pull"}, {"name", QStringLiteral("#%1  %2").arg(o.value("number").toInt()).arg(o.value("title").toString())},
+                {"id", o.value("number").toInt()}, {"url", o.value("url").toString()}, {"branch", o.value("headRefName").toString()},
+                {"author", o.value("author").toObject().value("login").toString()}, {"draft", o.value("isDraft").toBool()}};
+        }
+        m_pulls = std::move(out);
+        emit pullsChanged();
+    });
+    connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError e) {
+        if (e != QProcess::FailedToStart) return; // no gh: no pull requests
+        p->deleteLater();
+        if (m_pullsProc == p) m_pullsProc = 0;
+    });
+    QTimer::singleShot(20000, p, [p] { p->kill(); }); // a stalled network must not block the next try
+    p->start(QStringLiteral("gh"), {QStringLiteral("pr"), QStringLiteral("list"), QStringLiteral("--limit"), QStringLiteral("50"), QStringLiteral("--json"),
+                                       QStringLiteral("number,title,headRefName,author,isDraft,url")});
+}
+
+// Another repository is open: what belonged to the last one goes.
+void Repo::onSwitched() {
+    watchGitDir();
+    m_pulls.clear();
+    emit pullsChanged();
+    loadPulls();
 }
 
 void Repo::refresh() {
@@ -455,12 +504,13 @@ void Repo::dismissOp() {
     setOp(false, QString(), QString(), false);
 }
 
-void Repo::runGit(const QString &label, const QStringList &args, const QByteArray &input, const QProcessEnvironment *env, const std::function<void(bool)> &done, bool partialPush) {
+void Repo::runGit(const QString &label, const QStringList &args, const QByteArray &input, const QProcessEnvironment *env, const std::function<void(bool)> &done, bool partialPush,
+    const QString &program) {
     if (m_opRunning || m_path.isEmpty()) return;
     if (m_bgFetching) { // after the background fetch
         setOp(true, label, QStringLiteral("Waiting for the background fetch…"), false);
         const std::optional<QProcessEnvironment> e = env ? std::optional(*env) : std::nullopt;
-        m_afterFetch = [=, this] { runGit(label, args, input, e ? &*e : nullptr, done, partialPush); };
+        m_afterFetch = [=, this] { runGit(label, args, input, e ? &*e : nullptr, done, partialPush, program); };
 
         return;
     }
@@ -486,12 +536,12 @@ void Repo::runGit(const QString &label, const QStringList &args, const QByteArra
         if (done) done(ok);
         refresh();
     });
-    connect(p, &QProcess::errorOccurred, this, [this, p, label](QProcess::ProcessError e) {
+    connect(p, &QProcess::errorOccurred, this, [this, p, label, program](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart) return;
         p->deleteLater();
-        setOp(false, label, QStringLiteral("Could not start git."), true);
+        setOp(false, label, QStringLiteral("Could not start %1.").arg(program), true);
     });
-    p->start(QStringLiteral("git"), args);
+    p->start(program, args);
     if (!input.isEmpty()) p->write(input);
     p->closeWriteChannel();
 }
