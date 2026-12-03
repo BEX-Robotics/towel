@@ -16,14 +16,20 @@ namespace {
 // How strongly commits and lines off the current branch are drawn (0..1).
 constexpr qreal offHeadAlpha = 0.45;
 
+// Minutes while that is exact enough; past an hour, "2 h ago" hides up to an
+// hour, so the clock time instead, with the day once it is not today.
 QString relativeTime(qint64 t) {
     const qint64 d = QDateTime::currentSecsSinceEpoch() - t;
     if (d < 60) return QStringLiteral("just now");
     if (d < 3600) return QStringLiteral("%1 min ago").arg(d / 60);
-    if (d < 86400) return QStringLiteral("%1 h ago").arg(d / 3600);
-    if (d < 86400 * 7) return d < 2 * 86400 ? QStringLiteral("yesterday") : QStringLiteral("%1 days ago").arg(d / 86400);
-    const QDate date = QDateTime::fromSecsSinceEpoch(t).date();
-    return QLocale().toString(date, date.year() == QDate::currentDate().year() ? QStringLiteral("d MMM") : QStringLiteral("d MMM yyyy"));
+    const QDateTime at = QDateTime::fromSecsSinceEpoch(t);
+    const QLocale locale;
+    const QString time = at.time().toString(QStringLiteral("HH:mm"));
+    const qint64 days = at.date().daysTo(QDate::currentDate());
+    if (days == 0) return time;
+    if (days == 1) return QStringLiteral("yesterday ") + time;
+    if (days < 7) return locale.toString(at.date(), QStringLiteral("ddd ")) + time;
+    return locale.toString(at.date(), at.date().year() == QDate::currentDate().year() ? QStringLiteral("d MMM") : QStringLiteral("d MMM yyyy"));
 }
 
 // How much a commit moved, from a pencil to a nuke, by lines added plus
@@ -101,7 +107,7 @@ int CommitView::refsWidth() const {
 }
 
 int CommitView::authorWidth() const { return viewport()->width() > 1000 ? 150 : 0; }
-int CommitView::dateWidth() const { return viewport()->width() > 700 ? 96 : 0; }
+int CommitView::dateWidth() const { return viewport()->width() > 700 ? theme::z(116) : 0; }
 int CommitView::blastWidth() const { return dateWidth() ? theme::z(24) : 0; }
 
 void CommitView::relayout() {
