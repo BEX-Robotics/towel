@@ -324,6 +324,49 @@ QVariantMap compareInfo(QVariantMap out, git_repository *r, const QString &id) {
     return out;
 }
 
+// How many commits HEAD has that no remote-tracking branch has, up to `cap`:
+// for a branch without an upstream, what is not pushed anywhere.
+int unpushedCount(git_repository *repo, const git_oid &head, int cap) {
+    GWalk walk;
+    if (git_revwalk_new(walk.out(), repo) != 0 || git_revwalk_push(walk, &head) != 0) return 0;
+    git_revwalk_hide_glob(walk, "refs/remotes/*");
+    int n = 0;
+    for (git_oid id; n < cap && git_revwalk_next(&id, walk) == 0;) ++n;
+
+    return n;
+}
+
+// The commits a drag in the graph may reorder: the current branch's own, from
+// HEAD down along first parents, stopping at a merge, at what is already
+// pushed (to its upstream, or with none to any remote), at a commit another
+// branch or a tag points to (moving it would leave that one behind on the
+// old commits), and after 1000. Nothing while a rebase, merge or cherry-pick
+// is under way. Needs res.branches and res.tags.
+void findMovable(LoadResult &res, git_repository *repo, const git_oid &head) {
+    if (git_repository_state(repo) != GIT_REPOSITORY_STATE_NONE) return;
+    QSet<QString> pinned; // commits other refs point to
+    for (const QVariant &v : std::as_const(res.branches))
+        if (const QVariantMap b = v.toMap(); !b.value("current").toBool()) pinned.insert(b.value("id").toString());
+    for (const QVariant &v : std::as_const(res.tags)) pinned.insert(v.toMap().value("id").toString());
+    constexpr int cap = 1000;
+    const int limit = res.upstream.isEmpty() ? unpushedCount(repo, head, cap) : std::min(res.ahead, cap);
+    git_oid at = head;
+    for (int n = 0; n < limit; ++n) {
+        if (pinned.contains(oidStr(&at))) return;
+        GCommit c;
+        if (git_commit_lookup(c.out(), repo, &at) != 0) return;
+        const unsigned parents = git_commit_parentcount(c);
+        if (parents > 1) return;
+        res.movable << oidStr(&at);
+        if (parents == 0) {
+            res.movableBase.clear();
+            return;
+        }
+        at = *git_commit_parent_id(c, 0);
+        res.movableBase = oidStr(&at);
+    }
+}
+
 } // namespace
 
 namespace gitload {
@@ -662,6 +705,7 @@ LoadResult loadRepo(const QString &start, const std::function<GraphFilter(const 
             }
         }
     }
+    if (headValid && !headBranch.isEmpty()) findMovable(res, repo, headOid);
 
     // stashes
     git_stash_foreach(

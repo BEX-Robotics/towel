@@ -98,6 +98,7 @@ public:
     // interactive rebase: commits from `from` (inclusive) up to HEAD, newest first:
     // {id, summary, message, author, email}. Empty + *err when not possible.
     QVariantList rebasePlanFrom(const QString &from, QString *err, QString *base);
+    bool headIs(const QString &id) const { return headRef().second == id; } // HEAD is that commit, as of now on disk
 
     // items newest first: {id, action: pick|squash|fixup|drop, message (final, for pick rows)}
     void rebase(const QString &base, const QVariantList &items, const QStringList &extra = {}, const std::function<void(bool)> &done = {}); // "cherry-pick", "revert", "merge", "rebase" or ""

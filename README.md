@@ -19,6 +19,8 @@ engine: under 100 MB resident with a 12,700-commit repository open, and history 
 - **Search** by message, author, SHA or branch, or `code:text` and `file:path` across history
 - **Commit**: stage files or hunks, amend, stash, edit messages; **undo** for anything that
   moved a branch
+- **Reorder commits by dragging them** in the graph (the current branch's unpushed ones), or
+  squash, fixup, drop and reword in the interactive rebase editor
 - **Sync**: fetch, pull (`--rebase --autostash`), push (`--force-with-lease` when needed)
 - **Branches**: check out, hide or solo branches in the graph, worktrees, open pull requests
   (through GitHub's `gh`)
@@ -66,6 +68,7 @@ Install a `git-towel` symlink on your `PATH` to get `git towel`.
 | Alt+↑ / Alt+↓ | previous / next file in the diff |
 | F5 / Ctrl+R | refresh (also automatic when the window regains focus) |
 | Ctrl+click | compare with the selected commit |
+| drag, Ctrl+Shift+↑ / ↓ | reorder unpushed commits; Apply or Esc |
 | Ctrl+Shift+P / F1 | command palette |
 | Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+W | next / previous repository tab, close tab |
 | Ctrl+O | open repository |
