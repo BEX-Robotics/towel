@@ -107,6 +107,10 @@ void CommitModel::setData(const QString &root, LoadResult &res) {
     for (int i = 0; i < int(m_rows.size()); ++i)
         if (!m_rows[i].wip) m_sorted.emplace_back(m_rows[i].oid, i);
     std::sort(m_sorted.begin(), m_sorted.end());
+    m_movable.clear();
+    for (const QString &id : std::as_const(res.movable)) m_movable.push_back(indexOf(id));
+    if (std::find(m_movable.begin(), m_movable.end(), -1) != m_movable.end()) m_movable.clear(); // not all drawn: none movable
+    m_movableBase = res.movableBase;
     m_text.clear();
     openRepo(m_repo, root);
     m_hits.clear();

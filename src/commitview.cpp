@@ -4,12 +4,17 @@
 #include "commitmodel.h"
 #include "theme.h"
 
+#include <QApplication>
 #include <QDateTime>
+#include <QHBoxLayout>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QLocale>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPushButton>
 #include <QScrollBar>
+#include <QTimer>
 #include <QToolTip>
 
 namespace {
@@ -77,9 +82,31 @@ CommitView::CommitView(CommitModel *model, QWidget *parent) : QAbstractScrollAre
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     connect(m_model, &CommitModel::reset, this, [this] {
         m_compare = -1; // rows moved; MainWindow sets it again
+        if (m_dragging) { // rows renumbered: what the drag did is lost, the order from before it may stay
+            m_dragging = false;
+            m_edgeScroll->stop();
+            viewport()->setCursor(Qt::ArrowCursor);
+        }
+        m_pressSlot = -1; // a press before the reload points at a row that may hold another commit now
+
+        // a pending reorder outlives a reload that left the branch as it was
+        QStringList chain;
+        for (const int r : m_model->movable()) chain << m_model->idAt(r);
+        const bool keep = !m_order.empty() && !m_applying && chain == m_orderChain;
+        m_order.clear();
+        for (const QString &id : m_orderIds)
+            if (keep) m_order.push_back(m_model->indexOf(id));
+        updateBar();
         relayout();
         viewport()->update();
     });
+
+    buildBar();
+    m_edgeScroll = new QTimer(this);
+    m_edgeScroll->setInterval(40);
+    connect(m_edgeScroll, &QTimer::timeout, this, [this] { dragTo(m_mouseY); });
+    connect(theme::Zoom::instance(), &theme::Zoom::changed, this, &CommitView::updateBar);
+    m_bar->hide();
     connect(m_model, &CommitModel::searchFinished, viewport(), qOverload<>(&QWidget::update));
     connect(m_model, &CommitModel::blastReady, viewport(), qOverload<>(&QWidget::update));
     connect(AvatarCache::instance(), &AvatarCache::ready, viewport(), qOverload<>(&QWidget::update));
@@ -112,13 +139,15 @@ int CommitView::blastWidth() const { return dateWidth() ? theme::z(24) : 0; }
 
 void CommitView::relayout() {
     const int visible = viewport()->height();
+    const int below = m_bar && !m_bar->isHidden() ? m_bar->height() + theme::z(24) : 0; // the last rows can scroll out from under the bar
     verticalScrollBar()->setPageStep(visible);
-    verticalScrollBar()->setRange(0, std::max(0, m_model->count() * rowHeight() - visible));
+    verticalScrollBar()->setRange(0, std::max(0, m_model->count() * rowHeight() + below - visible));
 }
 
 void CommitView::resizeEvent(QResizeEvent *e) {
     QAbstractScrollArea::resizeEvent(e);
     relayout();
+    placeBar();
 }
 
 void CommitView::scrollContentsBy(int, int) { viewport()->update(); }
@@ -137,7 +166,7 @@ void CommitView::setCurrent(int row, bool ensureVisible) {
     if (m_model->count() == 0) return;
     row = std::clamp(row, 0, m_model->count() - 1);
     if (ensureVisible) {
-        const int top = row * rowHeight(), sv = verticalScrollBar()->value(), h = viewport()->height();
+        const int top = slotOf(row) * rowHeight(), sv = verticalScrollBar()->value(), h = viewport()->height();
         if (top < sv)
             verticalScrollBar()->setValue(top);
         else if (top + rowHeight() > sv + h)
@@ -160,6 +189,7 @@ void CommitView::paintEvent(QPaintEvent *) {
     const int last = std::min(m_model->count() - 1, (sv + h) / rowHeight());
     m_graphWidthCache = graphWidth();
     for (int r = first; r <= last; ++r) paintRow(p, r, r * rowHeight() - sv);
+    if (m_dragging) paintLifted(p);
 }
 
 // Ref chip: fully rounded, icon first. Current branch is filled with its lane
@@ -205,8 +235,8 @@ qreal CommitView::paintChip(QPainter &p, const RefGroup &g, const QColor &lane, 
     return w;
 }
 
-void CommitView::paintGraph(QPainter &p, int row, const QRectF &cell) {
-    const CommitRow *r = m_model->row(row);
+void CommitView::paintGraph(QPainter &p, int slot, int content, const QRectF &cell) {
+    const CommitRow *r = m_model->row(slot);
     const qreal H = cell.height(), top = cell.top(), bottom = top + H, mid = top + H / 2;
     auto X = [&](int lane) { return cell.left() + 10 + laneWidth() * lane + laneWidth() / 2.0; };
     p.save();
@@ -237,7 +267,7 @@ void CommitView::paintGraph(QPainter &p, int row, const QRectF &cell) {
         }
     }
 
-    paintNode(p, r, X(r->col), mid);
+    if (content >= 0) paintNode(p, m_model->row(content), X(r->col), mid);
     p.restore();
 }
 
@@ -312,17 +342,28 @@ void CommitView::paintRefColumn(QPainter &p, const QList<RefGroup> &refs, const 
     p.fillRect(QRectF(lx + 3, cy - 0.75, std::max<qreal>(0, nodeX - lx - 3), 1.5), lc);
 }
 
-void CommitView::paintRow(QPainter &p, int row, int y) {
+// Where the dragged commit would land: a dashed outline in the message area.
+void CommitView::paintDropGap(QPainter &p, const QRectF &area) {
+    const qreal m = theme::zf(3);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(withAlpha(theme::accent, 0.8), 1.2, Qt::DashLine));
+    p.setBrush(withAlpha(theme::accent, 0.08));
+    p.drawRoundedRect(area.adjusted(0, m, 0, -m), theme::zf(6), theme::zf(6));
+}
+
+void CommitView::paintRow(QPainter &p, int slot, int y) {
+    const int row = contentAt(slot);
     const CommitRow *r = m_model->row(row);
     const int w = viewport()->width();
     const int gw = m_graphWidthCache;
     const QColor lane = theme::lane(r->color);
-    const bool cur = row == m_current;
+    const bool gap = m_dragging && slot == m_model->movable()[m_dragAt]; // where the dragged commit would land
+    const bool cur = row == m_current && !gap;
 
-    if (cur || row == m_compare) {
+    if (cur || (row == m_compare && !gap)) {
         p.fillRect(0, y, w, rowHeight(), theme::selection);
         p.fillRect(0, y, 3, rowHeight(), lane);
-    } else if (row == m_hover)
+    } else if (slot == m_hover && !m_dragging)
         p.fillRect(0, y, w, rowHeight(), theme::hover);
 
     p.save();
@@ -330,12 +371,17 @@ void CommitView::paintRow(QPainter &p, int row, int y) {
     const qreal cy = y + rowHeight() / 2.0;
 
     const int rw = refsWidth();
-    const auto &refs = m_model->refs(row);
+    const auto &refs = m_model->refs(slot); // labels stay: the branch still ends at the top slot
     const int dw = dateWidth(), aw = authorWidth(), bw = blastWidth();
     const qreal right = w - dw - bw - aw - 12;
     qreal x = rw + gw + 6;
-    if (rw && !refs.isEmpty()) paintRefColumn(p, refs, lane, r->col, cy);
-    paintGraph(p, row, QRectF(rw, y, gw, rowHeight()));
+    if (rw && !refs.isEmpty()) paintRefColumn(p, refs, lane, m_model->row(slot)->col, cy);
+    paintGraph(p, slot, gap ? -1 : row, QRectF(rw, y, gw, rowHeight()));
+    if (gap) {
+        paintDropGap(p, QRectF(rw + gw + 2, y, w - rw - gw - 8, rowHeight()));
+        p.restore();
+        return;
+    }
 
     // narrow window: refs inline before the message
     for (int i = 0; !rw && i < refs.size(); ++i) {
@@ -416,29 +462,278 @@ void CommitView::paintColumns(QPainter &p, int row, int y) {
     if (dw) p.drawText(QRect(w - dw - 4, y, dw - 10, rowHeight()), Qt::AlignVCenter | Qt::AlignRight, relativeTime(r->time));
 }
 
+// The commit being dragged, lifted off the graph and hanging from the mouse.
+void CommitView::paintLifted(QPainter &p) {
+    const int row = m_order[m_dragAt];
+    const CommitRow *r = m_model->row(row);
+    const int y = m_mouseY - m_grab, w = viewport()->width(), rh = rowHeight();
+    const QRectF box(refsWidth() + theme::z(4), y, w - refsWidth() - theme::z(8), rh); // the branch labels stay visible
+    const qreal radius = theme::zf(6);
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    for (int i = 1; i <= 4; ++i) { // a soft shadow under it
+        p.setBrush(QColor(0, 0, 0, 30));
+        p.drawRoundedRect(box.adjusted(-i, -i + 3, i, i + 3), radius + i, radius + i);
+    }
+    p.setBrush(theme::selection);
+    p.setPen(QPen(theme::accent, 1.2));
+    p.drawRoundedRect(box, radius, radius);
+    const CommitRow *slot = m_model->row(m_model->movable()[m_dragAt]);
+    paintNode(p, r, refsWidth() + 10 + laneWidth() * slot->col + laneWidth() / 2.0, y + rh / 2.0);
+    const int x = refsWidth() + m_graphWidthCache + 6;
+    const int right = w - dateWidth() - blastWidth() - authorWidth() - 12;
+    const QFont f = theme::uiFont(13);
+    p.setFont(f);
+    p.setPen(theme::text);
+    p.drawText(QRect(x, y, right - x, rh), Qt::AlignVCenter, QFontMetrics(f).elidedText(m_model->summary(row), Qt::ElideRight, right - x));
+    paintColumns(p, row, y);
+    p.restore();
+}
+
+// ---------- reordering ----------
+
+int CommitView::chainIndex(int slot) const {
+    const auto &chain = m_model->movable();
+    const auto it = std::find(chain.begin(), chain.end(), slot);
+    return it == chain.end() ? -1 : int(it - chain.begin());
+}
+
+int CommitView::contentAt(int slot) const {
+    if (m_order.empty()) return slot;
+    const int i = chainIndex(slot);
+    return i < 0 ? slot : m_order[i];
+}
+
+int CommitView::slotOf(int content) const {
+    if (m_order.empty()) return content;
+    const auto it = std::find(m_order.begin(), m_order.end(), content);
+    return it == m_order.end() ? content : m_model->movable()[it - m_order.begin()];
+}
+
+bool CommitView::reordered() const { return !m_order.empty() && m_order != m_model->movable(); }
+
+int CommitView::deepestChanged() const {
+    const auto &chain = m_model->movable();
+    for (int i = int(m_order.size()) - 1; i >= 0; --i)
+        if (m_order[i] != chain[i]) return i;
+    return -1;
+}
+
+void CommitView::startDrag() {
+    if (m_order.empty()) m_order = m_model->movable();
+    m_beforeDrag = m_order;
+    m_dragAt = chainIndex(m_pressSlot);
+    m_grab = m_pressY - (m_pressSlot * rowHeight() - verticalScrollBar()->value());
+    m_dragging = true;
+    viewport()->setCursor(Qt::ClosedHandCursor);
+    setCurrent(m_order[m_dragAt], false);
+}
+
+// The dragged commit takes the slot nearest to where it hangs; the ones it
+// passes move up or down by one to make room. Near the top or bottom edge the
+// history scrolls.
+void CommitView::dragTo(int y) {
+    m_mouseY = y;
+    const int rh = rowHeight();
+    const bool top = y < rh, bottom = y > viewport()->height() - rh;
+    if (top || bottom) {
+        verticalScrollBar()->setValue(verticalScrollBar()->value() + (top ? -rh / 3 : rh / 3));
+        m_edgeScroll->start();
+    } else
+        m_edgeScroll->stop();
+    const qreal centre = y - m_grab + rh / 2.0 + verticalScrollBar()->value();
+    const auto &chain = m_model->movable();
+    int best = m_dragAt;
+    qreal bestDistance = 1e18;
+    for (int i = 0; i < int(chain.size()); ++i)
+        if (const qreal d = std::abs(chain[i] * rh + rh / 2.0 - centre); d < bestDistance) {
+            bestDistance = d;
+            best = i;
+        }
+    if (best != m_dragAt) {
+        const int c = m_order[m_dragAt];
+        m_order.erase(m_order.begin() + m_dragAt);
+        m_order.insert(m_order.begin() + best, c);
+        m_dragAt = best;
+    }
+    viewport()->update();
+}
+
+void CommitView::endDrag(bool keep) {
+    if (!keep) m_order = m_beforeDrag;
+    m_dragging = false;
+    m_edgeScroll->stop();
+    viewport()->setCursor(Qt::ArrowCursor);
+    if (!reordered()) m_order.clear();
+    updateBar();
+    viewport()->update();
+}
+
+// Ctrl+Shift+Up/Down: the selected commit one place up or down.
+void CommitView::moveCurrent(int delta) {
+    const int i = chainIndex(slotOf(m_current)), j = i + delta;
+    if (i < 0 || j < 0 || j >= int(m_model->movable().size()) || m_applying || m_dragging) return;
+    if (m_order.empty()) m_order = m_model->movable();
+    std::swap(m_order[i], m_order[j]);
+    if (!reordered()) m_order.clear();
+    updateBar();
+    setCurrent(m_current);
+    viewport()->update();
+}
+
+void CommitView::cancelReorder() {
+    if (m_applying) return;
+    m_order.clear();
+    m_dragging = false;
+    m_edgeScroll->stop();
+    updateBar();
+    viewport()->update();
+}
+
+void CommitView::endReorder() {
+    if (!m_applying) return;
+    m_applying = false;
+    m_order.clear();
+    updateBar();
+    viewport()->update();
+}
+
+// The bar a pending reorder floats over the history: what it rewrites, Cancel and Apply.
+void CommitView::buildBar() {
+    m_bar = new QWidget(this);
+    m_bar->setObjectName(QStringLiteral("reorderBar"));
+    m_bar->setAttribute(Qt::WA_StyledBackground);
+    auto *bar = new QHBoxLayout(m_bar);
+    m_barText = new QLabel(m_bar);
+    m_cancel = new QPushButton(QStringLiteral("Cancel"), m_bar);
+    m_apply = new QPushButton(QStringLiteral("Apply"), m_bar);
+    m_apply->setProperty("primary", true);
+    bar->addWidget(m_barText, 1);
+    bar->addWidget(m_cancel);
+    bar->addWidget(m_apply);
+    connect(m_cancel, &QPushButton::clicked, this, &CommitView::cancelReorder);
+    connect(m_apply, &QPushButton::clicked, this, [this] {
+        const int deepest = deepestChanged();
+        if (deepest < 0 || m_applying) return;
+        const auto &chain = m_model->movable();
+        const QString base = deepest + 1 < int(chain.size()) ? m_model->idAt(chain[deepest + 1]) : m_model->movableBase();
+        QStringList ids;
+        for (int i = 0; i <= deepest; ++i) ids << m_model->idAt(m_order[i]);
+        m_applying = true;
+        updateBar();
+        emit reorderRequested(base, ids, m_model->idAt(chain.front()));
+    });
+}
+
+// The floating bar under a pending reorder: what applying it rewrites, and
+// the two ways out.
+void CommitView::updateBar() {
+    m_orderChain.clear();
+    m_orderIds.clear();
+    if (!reordered() && !m_applying) {
+        if (!m_bar->isHidden()) { // isHidden: the graph itself may be hidden (the rebase editor is up)
+            m_bar->hide();
+            relayout();
+        }
+        return;
+    }
+    for (const int r : m_model->movable()) m_orderChain << m_model->idAt(r);
+    for (const int r : m_order) m_orderIds << m_model->idAt(r);
+    const int n = deepestChanged() + 1;
+    m_barText->setText(m_applying ? QStringLiteral("Reordering\u2026") // …
+                                  : QStringLiteral("New commit order \u00b7 rewrites %1 %2").arg(n).arg(n == 1 ? QStringLiteral("commit") : QStringLiteral("commits"))); // ·
+    m_barText->setToolTip(QStringLiteral("Apply rebases the branch into this order; Undo takes it back.\nEsc or Cancel keeps the history as it is.\nCtrl+Shift+\u2191/\u2193 moves the selected commit.")); // arrows up, down
+    m_apply->setEnabled(!m_applying);
+    m_cancel->setEnabled(!m_applying);
+    m_barText->setFont(theme::uiFont(13));
+    m_bar->setStyleSheet(QStringLiteral("QWidget#reorderBar { background: %1; border: %3px solid %2; border-radius: %4px; }")
+            .arg(theme::panel.name(), theme::accent.name())
+            .arg(std::max(1, theme::z(1)))
+            .arg(theme::z(10)));
+    m_bar->layout()->setContentsMargins(theme::z(16), theme::z(8), theme::z(8), theme::z(8));
+    m_bar->layout()->setSpacing(theme::z(8));
+    m_bar->adjustSize();
+    placeBar();
+    if (m_bar->isHidden()) {
+        m_bar->show();
+        relayout();
+    }
+    m_bar->raise();
+}
+
+void CommitView::placeBar() {
+    const QRect v = viewport()->geometry();
+    m_bar->move(v.center().x() - m_bar->width() / 2, v.bottom() - m_bar->height() - theme::z(16));
+}
+
+void CommitView::demoDrag(int fromRow, int toRow, bool release) {
+    setCurrent(fromRow);
+    auto at = [this](int slot) { return QPointF(viewport()->width() / 2.0, slot * rowHeight() - verticalScrollBar()->value() + rowHeight() / 2.0); };
+    auto send = [this](QEvent::Type type, QPointF pos, Qt::MouseButton button, Qt::MouseButtons held) {
+        QMouseEvent e(type, pos, viewport()->mapToGlobal(pos), button, held, Qt::NoModifier);
+        QCoreApplication::sendEvent(viewport(), &e);
+    };
+    const QPointF a = at(slotOf(fromRow)), b = at(toRow) + QPointF(0, rowHeight() / 4.0);
+    send(QEvent::MouseButtonPress, a, Qt::LeftButton, Qt::LeftButton);
+    for (int i = 1; i <= 8; ++i) send(QEvent::MouseMove, a + (b - a) * (i / 8.0), Qt::NoButton, Qt::LeftButton);
+    if (release) send(QEvent::MouseButtonRelease, b, Qt::LeftButton, Qt::NoButton);
+}
+
+void CommitView::demoApply() { m_apply->click(); }
+
 // ---------- input ----------
 
 void CommitView::mousePressEvent(QMouseEvent *e) {
     if (e->button() != Qt::LeftButton) return;
-    const int r = rowAt(int(e->position().y()));
-    if (r < 0) return;
+    const int slot = rowAt(int(e->position().y()));
+    if (slot < 0) return;
+    const int r = contentAt(slot);
     if (e->modifiers() & Qt::ControlModifier) {
         if (r != m_current) emit compareRequested(r);
         return;
     }
+    m_pressSlot = slot;
+    m_pressY = int(e->position().y());
     if (m_compare >= 0) emit compareRequested(-1);
     setCurrent(r, false);
 }
 
+void CommitView::mouseReleaseEvent(QMouseEvent *e) {
+    m_pressSlot = -1;
+    if (m_dragging && e->button() == Qt::LeftButton) endDrag(true);
+}
+
+// Esc is a window shortcut too (it closes the diff); while a reorder is being
+// made it is the graph's, to undo it.
+bool CommitView::event(QEvent *e) {
+    if (e->type() == QEvent::ShortcutOverride && static_cast<QKeyEvent *>(e)->key() == Qt::Key_Escape && (m_dragging || reordered())) {
+        e->accept();
+        return true;
+    }
+    return QAbstractScrollArea::event(e);
+}
+
 void CommitView::contextMenuEvent(QContextMenuEvent *e) {
-    const int r = rowAt(e->pos().y());
-    if (r < 0) return;
+    const int slot = rowAt(e->pos().y());
+    if (slot < 0 || m_dragging) return;
+    const int r = contentAt(slot);
     setCurrent(r, false);
     emit menuRequested(r, e->globalPos());
 }
 
 void CommitView::mouseMoveEvent(QMouseEvent *e) {
-    const int r = rowAt(int(e->position().y()));
+    const int y = int(e->position().y());
+    if (m_dragging) // a release that went elsewhere (a window switch, a popup) ends it where it is
+        return e->buttons() & Qt::LeftButton ? dragTo(y) : endDrag(true);
+    const bool canDrag = m_model->movable().size() > 1 && !m_applying;
+    if ((e->buttons() & Qt::LeftButton) && canDrag && m_pressSlot >= 0 && chainIndex(m_pressSlot) >= 0
+        && std::abs(y - m_pressY) >= QApplication::startDragDistance()) {
+        startDrag();
+        return dragTo(y);
+    }
+    const int r = rowAt(y);
+    viewport()->setCursor(canDrag && r >= 0 && chainIndex(r) >= 0 ? Qt::OpenHandCursor : Qt::ArrowCursor);
     if (r != m_hover) {
         m_hover = r;
         viewport()->update();
@@ -452,15 +747,26 @@ void CommitView::leaveEvent(QEvent *) {
 
 void CommitView::keyPressEvent(QKeyEvent *e) {
     const int page = std::max(1, viewport()->height() / rowHeight());
+    const int slot = slotOf(m_current), last = m_model->count() - 1;
+    const bool move = (e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier)) == (Qt::ControlModifier | Qt::ShiftModifier); // Ctrl+Shift+arrow
     switch (e->key()) {
+    case Qt::Key_Escape:
+        if (m_dragging)
+            endDrag(false);
+        else if (reordered())
+            cancelReorder();
+        else
+            QAbstractScrollArea::keyPressEvent(e);
+        break;
+
     case Qt::Key_Down:
-    case Qt::Key_J: setCurrent(m_current + 1); break;
+    case Qt::Key_J: move ? moveCurrent(1) : setCurrent(contentAt(std::min(last, slot + 1))); break;
     case Qt::Key_Up:
-    case Qt::Key_K: setCurrent(std::max(0, m_current - 1)); break;
-    case Qt::Key_PageDown: setCurrent(m_current + page); break;
-    case Qt::Key_PageUp: setCurrent(std::max(0, m_current - page)); break;
-    case Qt::Key_Home: setCurrent(0); break;
-    case Qt::Key_End: setCurrent(m_model->count() - 1); break;
+    case Qt::Key_K: move ? moveCurrent(-1) : setCurrent(contentAt(std::max(0, slot - 1))); break;
+    case Qt::Key_PageDown: setCurrent(contentAt(std::min(last, slot + page))); break;
+    case Qt::Key_PageUp: setCurrent(contentAt(std::max(0, slot - page))); break;
+    case Qt::Key_Home: setCurrent(contentAt(0)); break;
+    case Qt::Key_End: setCurrent(contentAt(last)); break;
     default: QAbstractScrollArea::keyPressEvent(e); return;
     }
 }
@@ -468,7 +774,7 @@ void CommitView::keyPressEvent(QKeyEvent *e) {
 bool CommitView::viewportEvent(QEvent *e) {
     if (e->type() == QEvent::ToolTip) {
         auto *he = static_cast<QHelpEvent *>(e);
-        const int r = rowAt(he->pos().y());
+        const int slot = rowAt(he->pos().y()), r = contentAt(slot); // labels by slot, the rest by commit
         const CommitRow *row = m_model->row(r);
         QString tip;
         if (row && !row->wip) {
@@ -481,13 +787,13 @@ bool CommitView::viewportEvent(QEvent *e) {
                 tip = QLocale().toString(QDateTime::fromSecsSinceEpoch(row->time), QLocale::LongFormat);
             else if (x < refsWidth()) {
                 QStringList refs;
-                for (const auto &g : m_model->refs(r)) refs << g.name + (g.local && g.remote ? QStringLiteral("  (local + remote)") : g.remote ? QStringLiteral("  (remote)")
+                for (const auto &g : m_model->refs(slot)) refs << g.name + (g.local && g.remote ? QStringLiteral("  (local + remote)") : g.remote ? QStringLiteral("  (remote)")
                                                                                                                                   : g.tag      ? QStringLiteral("  (tag)")
                                                                                                                                                : QString());
                 tip = refs.join(QLatin1Char('\n'));
             } else if (x > refsWidth() + m_graphWidthCache) {
                 QStringList refs;
-                for (const auto &g : m_model->refs(r)) refs << g.name;
+                for (const auto &g : m_model->refs(slot)) refs << g.name;
                 tip = m_model->summary(r);
                 if (!refs.isEmpty()) tip = refs.join(QStringLiteral(", ")) + QStringLiteral("\n") + tip;
             } else

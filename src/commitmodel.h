@@ -42,6 +42,12 @@ public:
     // queues the row, blastReady follows.
     int blast(int row);
 
+    // The rows a drag may reorder (the current branch's unpushed commits, newest
+    // first; see gitload's findMovable), and the commit under the oldest of them
+    // (empty: it is the root).
+    const std::vector<int> &movable() const { return m_movable; }
+    QString movableBase() const { return m_movableBase; }
+
     int indexOf(const QString &id) const;
     QString idAt(int i) const { return row(i) ? m_rows[i].id() : QString(); }
 
@@ -71,6 +77,8 @@ private:
     std::vector<std::pair<RawOid, int>> m_sorted;
     int m_wipCount = 0;
     int m_lanes = 1;
+    std::vector<int> m_movable;
+    QString m_movableBase;
 
     mutable GRepo m_repo;
     mutable QCache<int, Text> m_text{4000};

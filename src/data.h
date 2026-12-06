@@ -76,6 +76,8 @@ struct LoadResult {
     QString currentBranch, upstream;
     int ahead = 0, behind = 0;
     GraphFilter filter = {}; // the one this load drew with
+    QStringList movable;     // commits a drag in the graph may reorder, newest first
+    QString movableBase;     // the commit they sit on; empty when the oldest is the root
 };
 
 struct DLine {

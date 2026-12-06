@@ -252,6 +252,18 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
     m_detailsTimer->setInterval(35);
     connect(m_detailsTimer, &QTimer::timeout, this, [this] { m_repo->loadDetails(m_selectedID); });
     connect(m_commits, &CommitView::compareRequested, this, [this](int row) { setCompare(m_repo->commits()->idAt(row)); });
+    connect(m_commits, &CommitView::reorderRequested, this, [this](const QString &base, const QStringList &ids, const QString &tip) {
+        // the todo lists every commit it keeps: one made since history loaded would be dropped
+        if (m_repo->opRunning() || !m_repo->headIs(tip)) {
+            m_commits->endReorder();
+            return void(QMessageBox::information(this, QStringLiteral("Reorder"),
+                m_repo->opRunning() ? QStringLiteral("Another git command is running. Drag again when it is done.")
+                                    : QStringLiteral("The branch changed since the history was shown. Drag again on the new history.")));
+        }
+        QVariantList items;
+        for (const QString &id : ids) items << QVariantMap{{"id", id}, {"action", "pick"}};
+        m_repo->rebase(base, items, {}, [this](bool) { m_commits->endReorder(); });
+    });
     connect(m_commits, &CommitView::currentChanged, this, &MainWindow::onCurrentChanged);
 
     // commit panel
@@ -1325,6 +1337,8 @@ void MainWindow::demoStep(const QString &step) {
         m_repo->undo();
     else if (step.startsWith(QLatin1String("rebase:")))
         startRebase(arg); // then key: steps go to the list
+    else if (step.startsWith(QLatin1String("drag")) || step == QLatin1String("reorderapply")) // drag:from:to rows of the graph, draghold: without letting go
+        step == QLatin1String("reorderapply") ? m_commits->demoApply() : m_commits->demoDrag(arg.section(QLatin1Char(':'), 0, 0).toInt(), arg.section(QLatin1Char(':'), 1, 1).toInt(), step.startsWith(QLatin1String("drag:")));
     else if (step == QLatin1String("rebasego"))
         m_rebase->findChildren<QPushButton *>().last()->click();
     else if (step.startsWith(QLatin1String("pushto:"))) m_repo->pushPart(arg, false);
