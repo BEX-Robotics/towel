@@ -124,7 +124,7 @@ Build with `cmake --build build`. The app has dev aids for driving it without ha
 - `TOWEL_DEMO_SCRIPT="step;step"` runs steps 900 ms apart: `stage:path`, `unstage:path`,
   `stageall`, `unstageall`, `commit:msg`, `amend:msg`, `open:staged|unstaged:path`,
   `key:jjs` (`<`/`>` are Alt+Up/Down), `rows:a-b`, `undo`, `redo`, `checkout:kind:name`,
-  `pick:sha`, `compare:sha` (full sha, or `compare:WIP`; a Ctrl+click), `blame:path` (at the selected commit), `hide:ref` / `solo:ref` (full ref name), `repo:path` (a new tab), `tab:n`, `resolve:path`, `side:n:c` (conflict n: 0 ours, 1 theirs, 2 both), `savec`, `palette:text`, `drag:a:b` / `draghold:a:b` (drag graph row a onto row b, releasing or not), `reorderapply`, `pushto:sha` (`pushto:HEAD` is the Push button; `TOWEL_DEMO_FORCE=1` answers its
+  `pick:sha`, `compare:sha` (full sha, or `compare:WIP`; a Ctrl+click), `blame:path` (at the selected commit), `hide:ref` / `solo:ref` (full ref name), `repo:path` (a new tab), `tab:n`, `resolve:path`, `side:n:c` (conflict n: 0 ours, 1 theirs, 2 both), `savec`, `palette:text`, `drag:a:b` / `draghold:a:b` (drag graph row a onto row b, releasing or not), `pushto:sha` (`pushto:HEAD` is the Push button; `TOWEL_DEMO_FORCE=1` answers its
   pull prompt with a force push), `pushonly:sha`, `mixed:rev`, `rebase:sha`, `rebasego`, `zoom:n`.
 
 Try a change on a scratch repo (`git init` in a temp dir), never on a repo someone works in.
