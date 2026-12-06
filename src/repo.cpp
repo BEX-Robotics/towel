@@ -213,6 +213,49 @@ PartialPush planPartialPush(const QString &root, const QString &branch, const QS
     return p;
 }
 
+// A word for the shell, in single quotes.
+QString shellQuote(QString s) { return QLatin1Char('\'') + s.replace(QLatin1Char('\''), QStringLiteral("'\\''")) + QLatin1Char('\''); }
+
+// The `git rebase -i` todo for `items` (newest first, as the editor lists
+// them). A pick whose message was edited, or that squashes others, is followed
+// by an exec that sets the message from a file written into `dir`.
+QStringList rebaseTodo(const QVariantList &items, const QDir &dir) {
+    // oldest first; group = a pick followed by its squash/fixup rows
+    QStringList todo;
+    int n = 0;
+    QString groupMsg, origMsg;
+    bool groupOpen = false, needAmend = false;
+    auto closeGroup = [&] {
+        if (groupOpen && needAmend) {
+            const QString file = dir.filePath(QStringLiteral("msg-%1").arg(n++));
+            QFile f(file);
+            if (f.open(QIODevice::WriteOnly)) f.write(groupMsg.toUtf8() + '\n');
+            todo << QStringLiteral("exec git commit --amend --only --allow-empty --no-verify -q -F ") + shellQuote(file);
+        }
+        groupOpen = needAmend = false;
+    };
+    for (qsizetype i = items.size() - 1; i >= 0; --i) {
+        const QVariantMap it = items[i].toMap();
+        const QString action = it.value("action").toString(), id = it.value("id").toString();
+        if (action == QLatin1String("drop")) continue;
+        if ((action == QLatin1String("squash") || action == QLatin1String("fixup")) && groupOpen) {
+            todo << QStringLiteral("fixup ") + id;
+            if (action == QLatin1String("squash")) {
+                groupMsg += QStringLiteral("\n\n") + it.value("original").toString();
+                needAmend = true;
+            }
+            continue;
+        }
+        closeGroup();
+        todo << QStringLiteral("pick ") + id;
+        groupOpen = true;
+        groupMsg = it.value("message").toString().trimmed();
+        needAmend = groupMsg != it.value("original").toString().trimmed();
+    }
+    closeGroup();
+    return todo;
+}
+
 } // namespace
 
 namespace {
@@ -909,48 +952,15 @@ void Repo::rebase(const QString &base, const QVariantList &items, const QStringL
     QDir dir(gitDir.trimmed() + QStringLiteral("/towel-rebase"));
     dir.removeRecursively();
     QDir().mkpath(dir.path());
-    auto quote = [](QString s) { return QLatin1Char('\'') + s.replace(QLatin1Char('\''), QStringLiteral("'\\''")) + QLatin1Char('\''); };
 
-    // oldest first; group = a pick followed by its squash/fixup rows
-    QStringList todo;
-    int n = 0;
-    QString groupMsg, origMsg;
-    bool groupOpen = false, needAmend = false;
-    auto closeGroup = [&] {
-        if (groupOpen && needAmend) {
-            const QString file = dir.filePath(QStringLiteral("msg-%1").arg(n++));
-            QFile f(file);
-            if (f.open(QIODevice::WriteOnly)) f.write(groupMsg.toUtf8() + '\n');
-            todo << QStringLiteral("exec git commit --amend --only --allow-empty --no-verify -q -F ") + quote(file);
-        }
-        groupOpen = needAmend = false;
-    };
-    for (qsizetype i = items.size() - 1; i >= 0; --i) {
-        const QVariantMap it = items[i].toMap();
-        const QString action = it.value("action").toString(), id = it.value("id").toString();
-        if (action == QLatin1String("drop")) continue;
-        if ((action == QLatin1String("squash") || action == QLatin1String("fixup")) && groupOpen) {
-            todo << QStringLiteral("fixup ") + id;
-            if (action == QLatin1String("squash")) {
-                groupMsg += QStringLiteral("\n\n") + it.value("original").toString();
-                needAmend = true;
-            }
-            continue;
-        }
-        closeGroup();
-        todo << QStringLiteral("pick ") + id;
-        groupOpen = true;
-        groupMsg = it.value("message").toString().trimmed();
-        needAmend = groupMsg != it.value("original").toString().trimmed();
-    }
-    closeGroup();
+    const QStringList todo = rebaseTodo(items, dir);
     QFile tf(dir.filePath(QStringLiteral("todo")));
     if (!tf.open(QIODevice::WriteOnly)) return setOp(false, QStringLiteral("Rebase"), QStringLiteral("Could not write the rebase plan."), true);
     tf.write(todo.join(QLatin1Char('\n')).toUtf8() + '\n');
     tf.close();
 
     QProcessEnvironment env = gitEnv();
-    env.insert(QStringLiteral("GIT_SEQUENCE_EDITOR"), QStringLiteral("cp ") + quote(tf.fileName()));
+    env.insert(QStringLiteral("GIT_SEQUENCE_EDITOR"), QStringLiteral("cp ") + shellQuote(tf.fileName()));
     QStringList args{QStringLiteral("rebase"), QStringLiteral("-i"), QStringLiteral("--autostash"), QStringLiteral("--no-autosquash")};
     args << extra << (base.isEmpty() ? QStringLiteral("--root") : base);
     journalBegin(QStringLiteral("rebase"), QStringLiteral("--keep"));
