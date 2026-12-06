@@ -4,6 +4,9 @@
 #include <QVariantMap>
 #include <vector>
 
+namespace gitload {
+struct PickConflict;
+}
 namespace theme {
 enum class Icon;
 }
@@ -33,6 +36,7 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
     explicit MainWindow(QWidget *parent = nullptr);
+    bool confirmConflictingReorder(const gitload::PickConflict &conflict);
     void runDemo(); // dev aid: TOWEL_DEMO_* env vars
     void sendDemoKeys(const QString &keys);
 

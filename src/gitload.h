@@ -37,4 +37,15 @@ WorkStatus workStatus(const QString &root);
 QByteArray partialPatch(const QString &root, bool staged, const QString &path, const QSet<int> &selDel,
     const QSet<int> &selAdd, QString *err, bool *wholeFile);
 QByteArray imageBytes(const QString &root, const QString &spec); // "blob/<oid>" or "file/<relpath>"
+
+// A rebase that picks `ids` (newest first) onto `base` (empty: the root),
+// played out in memory: the first commit that would stop on a conflict, and
+// the files it conflicts in. Empty when every pick applies cleanly, or when
+// the check itself could not run (the rebase then finds out).
+struct PickConflict {
+    QString commit; // its subject
+    QStringList paths;
+};
+
+PickConflict firstConflict(const QString &root, const QString &base, const QStringList &ids);
 } // namespace gitload
