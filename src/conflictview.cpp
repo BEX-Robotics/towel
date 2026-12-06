@@ -1,4 +1,5 @@
 #include "conflictview.h"
+#include "gitload.h"
 #include "theme.h"
 
 #include <QDateTime>
@@ -41,7 +42,7 @@ QString markerLabel(const QByteArray &line) { return QString::fromUtf8(bare(line
 
 QString display(const QList<QByteArray> &lines) {
     QStringList out;
-    for (const QByteArray &l : lines) out << QString::fromUtf8(bare(l)); // shown only; never written back
+    for (const QByteArray &l : lines) out << gitload::displayText(l.constData(), int(l.size())); // shown only; never written back
     return out.join(QLatin1Char('\n'));
 }
 

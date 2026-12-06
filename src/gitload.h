@@ -7,6 +7,10 @@
 #include <functional>
 
 namespace gitload {
+
+// A line as the diff view shows it: no line ending, tabs as 4-column stops.
+QString displayText(const char *data, int size);
+
 // filterFor: the branches to draw, asked once the repository's root is known
 LoadResult loadRepo(const QString &start, const std::function<GraphFilter(const QString &root)> &filterFor = {});
 QString fingerprint(const QString &root);
