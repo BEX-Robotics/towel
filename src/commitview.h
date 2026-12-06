@@ -44,6 +44,8 @@ private:
     int dateWidth() const;
     int blastWidth() const; // the blast radius icon left of the date
     void paintRow(QPainter &p, int row, int y);
+    void paintRefColumn(QPainter &p, const QList<RefGroup> &refs, const QColor &lane, int col, qreal cy);
+    void paintMessage(QPainter &p, int row, int x, int y, int avail);
     void paintColumns(QPainter &p, int row, int y);
     QRect blastRect(int y) const;
     void paintGraph(QPainter &p, int row, const QRectF &cell);
