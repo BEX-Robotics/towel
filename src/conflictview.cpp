@@ -12,6 +12,7 @@
 #include <QPushButton>
 #include <QSaveFile>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QtConcurrent/QtConcurrentRun>
 
 namespace {
@@ -53,7 +54,10 @@ QPlainTextEdit *sideText(QWidget *parent, const QList<QByteArray> &lines, const 
     constexpr int maxShown = 18; // a longer side scrolls inside its box
     const int shown = std::clamp(int(lines.size()), 1, maxShown);
     if (lines.size() <= maxShown) t->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    t->setFixedHeight(QFontMetrics(t->font()).lineSpacing() * shown + int(2 * t->document()->documentMargin()) + theme::z(10));
+    const int height = QFontMetrics(t->font()).lineSpacing() * shown + int(2 * t->document()->documentMargin()) + theme::z(10);
+    t->setFixedHeight(height);
+    QScrollBar *bar = t->horizontalScrollBar(); // a line too long for the box: room for the bar, under the last line, not over it
+    QObject::connect(bar, &QScrollBar::rangeChanged, t, [t, bar, height](int, int max) { t->setFixedHeight(height + (max > 0 ? bar->sizeHint().height() : 0)); });
     return t;
 }
 
@@ -278,8 +282,8 @@ QWidget *ConflictView::conflictCard(int part, int number) {
     auto *sides = new QHBoxLayout;
     const QColor oursTint = p.choice == 0 || p.choice == 2 ? theme::addBg : p.choice == 1 ? theme::delBg : theme::field;
     const QColor theirsTint = p.choice == 1 || p.choice == 2 ? theme::addBg : p.choice == 0 ? theme::delBg : theme::field;
-    sides->addWidget(sideText(card, p.ours, oursTint));
-    sides->addWidget(sideText(card, p.theirs, theirsTint));
+    sides->addWidget(sideText(card, p.ours, oursTint), 1, Qt::AlignTop);
+    sides->addWidget(sideText(card, p.theirs, theirsTint), 1, Qt::AlignTop);
     v->addLayout(sides);
 
     return card;
