@@ -5,8 +5,10 @@
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QPainter>
 #include <QPointer>
 #include <QShortcut>
+#include <QStyledItemDelegate>
 #include <QVBoxLayout>
 #include <algorithm>
 
@@ -24,6 +26,31 @@ int paletteScore(const QString &title, const QString &query) {
     return std::max(1, score * 8 - int(t.size())); // shorter titles first on a tie; a match never drops out
 }
 
+namespace {
+// A command's title, and its hint dim at the right edge.
+class PaletteItem : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    void paint(QPainter *p, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        QStyleOptionViewItem opt = option;
+        initStyleOption(&opt, index);
+        const QString title = opt.text, hint = index.data(Qt::UserRole).toString();
+        opt.text.clear();
+        opt.widget->style()->drawControl(QStyle::CE_ItemViewItem, &opt, p, opt.widget);
+        const QRect r = opt.rect.adjusted(theme::z(8), 0, -theme::z(8), 0);
+        const QFontMetrics fm(opt.font);
+        const int hintWidth = hint.isEmpty() ? 0 : std::min(fm.horizontalAdvance(hint) + theme::z(2), r.width() / 3);
+        const int titleWidth = r.width() - (hintWidth ? hintWidth + theme::z(16) : 0);
+        const bool selected = opt.state & QStyle::State_Selected;
+        p->setFont(opt.font);
+        p->setPen(selected ? opt.palette.highlightedText().color() : theme::text);
+        p->drawText(QRect(r.left(), r.top(), titleWidth, r.height()), Qt::AlignVCenter | Qt::AlignLeft, fm.elidedText(title, Qt::ElideRight, titleWidth));
+        p->setPen(theme::dim);
+        p->drawText(r, Qt::AlignVCenter | Qt::AlignRight, fm.elidedText(hint, Qt::ElideLeft, hintWidth));
+    }
+};
+} // namespace
+
 CommandPalette::CommandPalette(QWidget *window, std::function<std::vector<PaletteCommand>()> commands) : QWidget(window) {
     for (const char *key : {"Ctrl+Shift+P", "F1"})
         connect(new QShortcut(QKeySequence(QString::fromLatin1(key)), window), &QShortcut::activated, this, [this, commands] { open(commands()); });
@@ -40,6 +67,7 @@ CommandPalette::CommandPalette(QWidget *window, std::function<std::vector<Palett
     m_list = new QListWidget(this);
     m_list->setFocusPolicy(Qt::NoFocus);
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_list->setItemDelegate(new PaletteItem(m_list));
     layout()->addWidget(m_edit);
     layout()->addWidget(m_list);
     connect(m_edit, &QLineEdit::textChanged, this, &CommandPalette::filter);
@@ -97,8 +125,9 @@ void CommandPalette::filter(const QString &text) {
     m_shown.clear();
     for (const auto &[score, i] : ranked) {
         const PaletteCommand &c = m_commands[i];
-        auto *item = new QListWidgetItem(c.hint.isEmpty() ? c.title : c.title + QStringLiteral("      ") + c.hint, m_list);
-        item->setToolTip(c.hint);
+        auto *item = new QListWidgetItem(c.title, m_list);
+        item->setData(Qt::UserRole, c.hint);
+        item->setToolTip(c.hint); // the hint may be cut short
         m_shown.push_back(i);
     }
     m_list->setCurrentRow(0);
