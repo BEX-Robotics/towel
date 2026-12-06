@@ -549,7 +549,7 @@ void Repo::dismissOp() {
 
 void Repo::runGit(const QString &label, const QStringList &args, const QByteArray &input, const QProcessEnvironment *env, const std::function<void(bool)> &done, bool partialPush,
     const QString &program) {
-    if (m_opRunning || m_path.isEmpty()) return;
+    if (m_opRunning || m_path.isEmpty()) return done ? done(false) : void();
     if (m_bgFetching) { // after the background fetch
         setOp(true, label, QStringLiteral("Waiting for the background fetch…"), false);
         const std::optional<QProcessEnvironment> e = env ? std::optional(*env) : std::nullopt;
@@ -579,10 +579,11 @@ void Repo::runGit(const QString &label, const QStringList &args, const QByteArra
         if (done) done(ok);
         refresh();
     });
-    connect(p, &QProcess::errorOccurred, this, [this, p, label, program](QProcess::ProcessError e) {
+    connect(p, &QProcess::errorOccurred, this, [this, p, label, program, done](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart) return;
         p->deleteLater();
         setOp(false, label, QStringLiteral("Could not start %1.").arg(program), true);
+        if (done) done(false);
     });
     p->start(program, args);
     if (!input.isEmpty()) p->write(input);
@@ -946,7 +947,7 @@ QVariantList Repo::rebasePlanFrom(const QString &from, QString *err, QString *ba
 // Runs `git rebase -i` with a prepared todo. Messages are applied with
 // `exec git commit --amend -F file`, so git never needs an editor.
 void Repo::rebase(const QString &base, const QVariantList &items, const QStringList &extra, const std::function<void(bool)> &done) {
-    if (m_opRunning || items.isEmpty()) return;
+    if (m_opRunning || items.isEmpty()) return done ? done(false) : void();
     QString gitDir;
     gitSync(m_path, {QStringLiteral("rev-parse"), QStringLiteral("--absolute-git-dir")}, &gitDir);
     QDir dir(gitDir.trimmed() + QStringLiteral("/towel-rebase"));
@@ -955,7 +956,10 @@ void Repo::rebase(const QString &base, const QVariantList &items, const QStringL
 
     const QStringList todo = rebaseTodo(items, dir);
     QFile tf(dir.filePath(QStringLiteral("todo")));
-    if (!tf.open(QIODevice::WriteOnly)) return setOp(false, QStringLiteral("Rebase"), QStringLiteral("Could not write the rebase plan."), true);
+    if (!tf.open(QIODevice::WriteOnly)) {
+        setOp(false, QStringLiteral("Rebase"), QStringLiteral("Could not write the rebase plan."), true);
+        return done ? done(false) : void();
+    }
     tf.write(todo.join(QLatin1Char('\n')).toUtf8() + '\n');
     tf.close();
 
