@@ -274,6 +274,44 @@ void CommitView::paintNode(QPainter &p, const CommitRow *r, qreal x, qreal mid) 
     }
 }
 
+// The left column: the most relevant ref as a chip, "+N" for the rest, and a
+// thin line in the lane color from the chip to its commit at lane `col`.
+void CommitView::paintRefColumn(QPainter &p, const QList<RefGroup> &refs, const QColor &lane, int col, qreal cy) {
+    const int rw = refsWidth();
+    int best = 0;
+    for (int i = 0; i < refs.size(); ++i) {
+        const auto &g = refs[i];
+        const int score = g.current * 8 + g.head * 4 + g.local * 2 + !g.tag;
+        const auto &b = refs[best];
+        if (score > b.current * 8 + b.head * 4 + b.local * 2 + !b.tag) best = i;
+    }
+    const QFont mf = theme::uiFont(11, true);
+    const QString more = refs.size() > 1 ? QStringLiteral("+%1").arg(refs.size() - 1) : QString();
+    const int moreW = more.isEmpty() ? 0 : QFontMetrics(mf).horizontalAdvance(more) + theme::z(12);
+    RefGroup g = refs[best];
+    if (g.remote && !g.local && g.name.contains(QLatin1Char('/'))) g.name = g.name.section(QLatin1Char('/'), 1); // the cloud icon says "remote"
+    const int left = theme::z(10);
+    const qreal cw = paintChip(p, g, lane, left, cy, rw - 2 * left - moreW);
+    qreal lx = left + cw;
+    if (!more.isEmpty()) {
+        p.setRenderHint(QPainter::Antialiasing);
+        const qreal mh = std::min<qreal>(theme::z(18), rowHeight() - 6);
+        const QRectF mr(lx + theme::z(4), cy - mh / 2, moreW - theme::z(4), mh);
+        p.setPen(Qt::NoPen);
+        p.setBrush(theme::field);
+        p.drawRoundedRect(mr, mh / 2, mh / 2);
+        p.setFont(mf);
+        p.setPen(theme::dim);
+        p.drawText(mr, Qt::AlignCenter, more);
+        lx = mr.right();
+    }
+    const qreal nodeX = rw + 10 + laneWidth() * col + laneWidth() / 2.0 - nodeSize() / 2.0;
+    QColor lc = lane;
+    lc.setAlpha(170);
+    p.setRenderHint(QPainter::Antialiasing, false);
+    p.fillRect(QRectF(lx + 3, cy - 0.75, std::max<qreal>(0, nodeX - lx - 3), 1.5), lc);
+}
+
 void CommitView::paintRow(QPainter &p, int row, int y) {
     const CommitRow *r = m_model->row(row);
     const int w = viewport()->width();
@@ -296,43 +334,7 @@ void CommitView::paintRow(QPainter &p, int row, int y) {
     const int dw = dateWidth(), aw = authorWidth(), bw = blastWidth();
     const qreal right = w - dw - bw - aw - 12;
     qreal x = rw + gw + 6;
-    if (rw && !refs.isEmpty()) {
-        // left column: the most relevant ref as a chip, "+N" for the rest, and a
-        // thin line in the lane color from the chip to its commit
-        int best = 0;
-        for (int i = 0; i < refs.size(); ++i) {
-            const auto &g = refs[i];
-            const int score = g.current * 8 + g.head * 4 + g.local * 2 + !g.tag;
-            const auto &b = refs[best];
-            if (score > b.current * 8 + b.head * 4 + b.local * 2 + !b.tag) best = i;
-        }
-        const QFont mf = theme::uiFont(11, true);
-        const QString more = refs.size() > 1 ? QStringLiteral("+%1").arg(refs.size() - 1) : QString();
-        const int moreW = more.isEmpty() ? 0 : QFontMetrics(mf).horizontalAdvance(more) + theme::z(12);
-        RefGroup g = refs[best];
-        if (g.remote && !g.local && g.name.contains(QLatin1Char('/'))) g.name = g.name.section(QLatin1Char('/'), 1); // the cloud icon says "remote"
-        const int left = theme::z(10);
-        const qreal cw = paintChip(p, g, lane, left, cy, rw - 2 * left - moreW);
-        qreal lx = left + cw;
-        if (!more.isEmpty()) {
-            p.setRenderHint(QPainter::Antialiasing);
-            const qreal mh = std::min<qreal>(theme::z(18), rowHeight() - 6);
-            const QRectF mr(lx + theme::z(4), cy - mh / 2, moreW - theme::z(4), mh);
-            p.setPen(Qt::NoPen);
-            p.setBrush(theme::field);
-            p.drawRoundedRect(mr, mh / 2, mh / 2);
-            p.setFont(mf);
-            p.setPen(theme::dim);
-            p.drawText(mr, Qt::AlignCenter, more);
-            lx = mr.right();
-        }
-        const qreal nodeX = rw + 10 + laneWidth() * r->col + laneWidth() / 2.0 - nodeSize() / 2.0;
-        QColor lc = lane;
-        lc.setAlpha(170);
-        p.setRenderHint(QPainter::Antialiasing, false);
-        p.fillRect(QRectF(lx + 3, cy - 0.75, std::max<qreal>(0, nodeX - lx - 3), 1.5), lc);
-    }
-
+    if (rw && !refs.isEmpty()) paintRefColumn(p, refs, lane, r->col, cy);
     paintGraph(p, row, QRectF(rw, y, gw, rowHeight()));
 
     // narrow window: refs inline before the message
@@ -355,34 +357,40 @@ void CommitView::paintRow(QPainter &p, int row, int y) {
     if (!rw && !refs.isEmpty()) x += 4;
 
     if (!r->onHead) p.setOpacity(p.opacity() * offHeadAlpha); // message, author, date
+    paintMessage(p, row, int(x), y, int(right - x));
+
+    paintColumns(p, row, y);
+    p.restore();
+}
+
+// The commit's title, its body dim after it while there is room, or for the
+// WIP row the count of changed files; from `x`, at most `avail` wide.
+void CommitView::paintMessage(QPainter &p, int row, int x, int y, int avail) {
+    const CommitRow *r = m_model->row(row);
     const QFont f = theme::uiFont(13);
     const QFontMetrics fm(f);
-    const int avail = int(right - x);
     if (r->wip) {
         QFont it = f;
         it.setItalic(true);
         p.setFont(it);
         p.setPen(theme::yellow);
         const int n = m_model->wipCount();
-        p.drawText(QRect(int(x), y, avail, rowHeight()), Qt::AlignVCenter,
+        p.drawText(QRect(x, y, avail, rowHeight()), Qt::AlignVCenter,
             QStringLiteral("Uncommitted changes · %1 %2").arg(n).arg(n == 1 ? QStringLiteral("file") : QStringLiteral("files")));
     } else if (avail > 20) {
         const QString summary = m_model->summary(row);
         const QString s = fm.elidedText(summary, Qt::ElideRight, avail);
         p.setFont(f);
         p.setPen(r->merge ? theme::dim : theme::text);
-        p.drawText(QRect(int(x), y, avail, rowHeight()), Qt::AlignVCenter, s);
+        p.drawText(QRect(x, y, avail, rowHeight()), Qt::AlignVCenter, s);
         const int used = fm.horizontalAdvance(s);
         const QString body = m_model->body(row);
         if (!body.isEmpty() && s == summary && used + 40 < avail) {
             p.setPen(theme::faint);
-            const int bx = int(x) + used + 12;
+            const int bx = x + used + 12;
             p.drawText(QRect(bx, y, avail - used - 12, rowHeight()), Qt::AlignVCenter, fm.elidedText(body, Qt::ElideRight, avail - used - 12));
         }
     }
-
-    paintColumns(p, row, y);
-    p.restore();
 }
 
 QRect CommitView::blastRect(int y) const {
