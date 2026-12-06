@@ -106,7 +106,7 @@ int CommitView::refsWidth() const {
     return viewport()->width() > 4 * w ? w : 0;
 }
 
-int CommitView::authorWidth() const { return viewport()->width() > 1000 ? 150 : 0; }
+int CommitView::authorWidth() const { return viewport()->width() > theme::z(880) ? theme::z(130) : 0; }
 int CommitView::dateWidth() const { return viewport()->width() > 700 ? theme::z(116) : 0; }
 int CommitView::blastWidth() const { return dateWidth() ? theme::z(24) : 0; }
 
