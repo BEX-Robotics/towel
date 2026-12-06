@@ -95,6 +95,8 @@ private:
     int m_pressY = 0;
     int m_grab = 0;   // mouse y minus the dragged row's top
     int m_mouseY = 0; // while dragging
+    QString m_moved;  // the commit the reorder popup sits under: the last one dragged or moved
+    int m_barX = -1;  // where the reorder popup centres: the x the drag ended at, -1 by the message
     bool m_dragging = false;
     bool m_applying = false; // Apply pressed, rebase running
     QTimer *m_edgeScroll = 0; // keeps scrolling while the mouse rests near an edge
