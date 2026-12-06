@@ -198,21 +198,6 @@ const char *statusLetter(git_delta_t s) {
     }
 }
 
-// A line as the diff view shows it: no line ending, tabs as 4-column stops.
-QString displayText(const char *data, int size) {
-    QString s = QString::fromUtf8(data, size);
-    while (s.endsWith(QLatin1Char('\n')) || s.endsWith(QLatin1Char('\r'))) s.chop(1);
-    if (!s.contains(QLatin1Char('\t'))) return s;
-    QString e;
-    e.reserve(s.size() + 16);
-    for (QChar ch : s)
-        if (ch == QLatin1Char('\t'))
-            e += QString(4 - (e.size() % 4), QLatin1Char(' '));
-        else
-            e += ch;
-    return e;
-}
-
 // The tree of commit `id`; false when `id` is not a commit.
 bool commitTree(GTree &tree, git_repository *r, const QString &id) {
     git_oid oid = {};
@@ -342,6 +327,21 @@ QVariantMap compareInfo(QVariantMap out, git_repository *r, const QString &id) {
 } // namespace
 
 namespace gitload {
+
+QString displayText(const char *data, int size) {
+    QString s = QString::fromUtf8(data, size);
+    while (s.endsWith(QLatin1Char('\n')) || s.endsWith(QLatin1Char('\r'))) s.chop(1);
+    if (!s.contains(QLatin1Char('\t'))) return s;
+    QString e;
+    e.reserve(s.size() + 16);
+    for (QChar ch : s)
+        if (ch == QLatin1Char('\t'))
+            e += QString(4 - (e.size() % 4), QLatin1Char(' '));
+        else
+            e += ch;
+    return e;
+}
+
 QString firstBodyLine(const char *body) {
     if (!body) return {};
     const QString b = QString::fromUtf8(body);
