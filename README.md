@@ -2,13 +2,36 @@
 
 *Always know where your HEAD is.*
 
-A fast, good-looking git history viewer for Linux, built with Qt 6 Widgets (everything custom-painted), libgit2 and KSyntaxHighlighting. Lean: ~10 MB private memory plus window pixels; history costs ~48 bytes per commit (titles are read from git only for visible rows).
+A fast, native git client for Linux, macOS and Windows. Qt 6 Widgets with everything
+custom-painted, libgit2 for reading, your own `git` for every write. No Electron, no web
+engine: under 100 MB resident with a 12,700-commit repository open, and history costs
+~48 bytes per commit. Free and open source (GPL-3.0).
 
-- **Commit graph**: colored lanes, round avatar nodes (GitHub / Gravatar), ref pills (local + remote + tags)
-- **Diffs**: unified or split, hunks or full file, word-level change marks, syntax highlighting, image diffs
-- **Sidebar** with local/remote branches (ahead/behind), tags, stashes; search by message, author, SHA or branch
-- **Sync**: fetch, pull (always `--rebase --autostash`), push (`--force-with-lease` when needed), edit commit messages
-- Reads history with libgit2 off the UI thread (66k commits in ~0.6 s); write operations shell out to `git`, so your SSH keys, hooks and config just work
+![The commit graph of cli/cli in Towel](docs/img/hero.png)
+
+## What it does
+
+- **Commit graph**: colored lanes, avatars (GitHub / Gravatar), branch and tag pills,
+  and a size icon per commit, from a pencil for a one-liner to a nuke for a sweeping change
+- **Diffs**: unified or split, hunks or full file, word-level marks, syntax highlighting,
+  image diffs; Ctrl+click a second commit to **compare** any two
+- **Blame and file history**: right-click a file; click a blamed line to jump to its commit
+- **Search** by message, author, SHA or branch, or `code:text` and `file:path` across history
+- **Commit**: stage files or hunks, amend, stash, edit messages; **undo** for anything that
+  moved a branch
+- **Sync**: fetch, pull (`--rebase --autostash`), push (`--force-with-lease` when needed)
+- **Branches**: check out, hide or solo branches in the graph, worktrees, open pull requests
+  (through GitHub's `gh`)
+- **Merge conflicts**: resolve each one with Ours / Theirs / Both, side by side
+- **Command palette** (Ctrl+Shift+P): every command, branch and repository by a few letters
+- **Tabs** for several repositories; clone or start a new one from the app
+- History loads off the UI thread with libgit2 (66k commits in ~0.6 s); writes run `git`, so
+  your SSH keys, hooks and config just work
+
+| | |
+|---|---|
+| ![Blame](docs/img/blame.png) | ![Command palette](docs/img/palette.png) |
+| ![Comparing two commits](docs/img/compare.png) | ![Resolving a merge conflict](docs/img/conflict.png) |
 
 ## Download
 
@@ -42,7 +65,11 @@ Install a `git-towel` symlink on your `PATH` to get `git towel`.
 | Esc | close diff |
 | Alt+↑ / Alt+↓ | previous / next file in the diff |
 | F5 / Ctrl+R | refresh (also automatic when the window regains focus) |
+| Ctrl+click | compare with the selected commit |
+| Ctrl+Shift+P / F1 | command palette |
+| Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+W | next / previous repository tab, close tab |
 | Ctrl+O | open repository |
+| Ctrl+scroll, Ctrl+= / Ctrl+-, Ctrl+0 | zoom in / out, reset |
 
 ## License
 
