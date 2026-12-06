@@ -1337,8 +1337,8 @@ void MainWindow::demoStep(const QString &step) {
         m_repo->undo();
     else if (step.startsWith(QLatin1String("rebase:")))
         startRebase(arg); // then key: steps go to the list
-    else if (step.startsWith(QLatin1String("drag")) || step == QLatin1String("reorderapply")) // drag:from:to rows of the graph, draghold: without letting go
-        step == QLatin1String("reorderapply") ? m_commits->demoApply() : m_commits->demoDrag(arg.section(QLatin1Char(':'), 0, 0).toInt(), arg.section(QLatin1Char(':'), 1, 1).toInt(), step.startsWith(QLatin1String("drag:")));
+    else if (step.startsWith(QLatin1String("drag"))) // drag:from:to rows of the graph, draghold: without letting go
+        m_commits->demoDrag(arg.section(QLatin1Char(':'), 0, 0).toInt(), arg.section(QLatin1Char(':'), 1, 1).toInt(), step.startsWith(QLatin1String("drag:")));
     else if (step == QLatin1String("rebasego"))
         m_rebase->findChildren<QPushButton *>().last()->click();
     else if (step.startsWith(QLatin1String("pushto:"))) m_repo->pushPart(arg, false);
