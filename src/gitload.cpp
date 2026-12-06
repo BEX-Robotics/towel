@@ -1,5 +1,7 @@
 #include "gitload.h"
 #include "gitutil.h"
+#include <git2/sys/mempack.h>
+#include <git2/sys/odb_backend.h>
 
 #include <QCollator>
 #include <QCryptographicHash>
@@ -1142,6 +1144,51 @@ QByteArray imageBytes(const QString &root, const QString &spec) {
         if (rel.contains(QLatin1String(".."))) return {};
         QFile f(root + QLatin1Char('/') + rel);
         if (f.open(QIODevice::ReadOnly)) return f.readAll();
+    }
+    return {};
+}
+
+// The trees the picks produce go to an in-memory object store: nothing is
+// written to the repository.
+PickConflict firstConflict(const QString &root, const QString &base, const QStringList &ids) {
+    GRepo repo;
+    if (!openRepo(repo, root)) return {};
+    GPtr<git_odb, git_odb_free> odb;
+    git_odb_backend *mem = nullptr;
+    if (git_repository_odb(odb.out(), repo) || git_mempack_new(&mem)) return {};
+    if (git_odb_add_backend(odb, mem, 1000)) {
+        mem->free(mem);
+        return {};
+    }
+    GTree ours;
+    if (base.isEmpty()) {
+        GPtr<git_treebuilder, git_treebuilder_free> empty;
+        git_oid id;
+        if (git_treebuilder_new(empty.out(), repo, nullptr) || git_treebuilder_write(&id, empty) || git_tree_lookup(ours.out(), repo, &id)) return {};
+    } else {
+        GCommit c;
+        git_oid id;
+        if (git_oid_fromstr(&id, base.toLatin1().constData()) || git_commit_lookup(c.out(), repo, &id) || git_commit_tree(ours.out(), c)) return {};
+    }
+    for (auto it = ids.crbegin(); it != ids.crend(); ++it) { // oldest first, as the rebase picks them
+        GCommit c, parent;
+        GTree theirs, ancestor;
+        GPtr<git_index, git_index_free> index;
+        git_oid id;
+        if (git_oid_fromstr(&id, it->toLatin1().constData()) || git_commit_lookup(c.out(), repo, &id) || git_commit_tree(theirs.out(), c)) return {};
+        if (git_commit_parentcount(c) && (git_commit_parent(parent.out(), c, 0) || git_commit_tree(ancestor.out(), parent))) return {};
+        if (git_merge_trees(index.out(), repo, ancestor, ours, theirs, nullptr)) return {};
+        if (git_index_has_conflicts(index)) {
+            PickConflict out{u8(git_commit_summary(c)), {}};
+            GPtr<git_index_conflict_iterator, git_index_conflict_iterator_free> conflicts;
+            const git_index_entry *a, *o, *t;
+            if (!git_index_conflict_iterator_new(conflicts.out(), index))
+                while (!git_index_conflict_next(&a, &o, &t, conflicts)) out.paths << u8((o ? o : t ? t : a)->path);
+            if (out.paths.isEmpty()) out.paths << QStringLiteral("(files not known)");
+            return out;
+        }
+        git_oid tree;
+        if (git_index_write_tree_to(&tree, index, repo) || git_tree_lookup(ours.out(), repo, &tree)) return {};
     }
     return {};
 }

@@ -4,6 +4,7 @@
 #include "commitview.h"
 #include "conflictview.h"
 #include "diffview.h"
+#include "gitload.h"
 #include "palette.h"
 #include "panels.h"
 #include "rebaseview.h"
@@ -14,6 +15,7 @@
 
 #include <QApplication>
 #include <QCloseEvent>
+#include <QCursor>
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -41,6 +43,7 @@
 #include <cmath>
 #include <QToolTip>
 #include <QWheelEvent>
+#include <QtConcurrentRun>
 
 namespace {
 
@@ -253,16 +256,29 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
     connect(m_detailsTimer, &QTimer::timeout, this, [this] { m_repo->loadDetails(m_selectedID); });
     connect(m_commits, &CommitView::compareRequested, this, [this](int row) { setCompare(m_repo->commits()->idAt(row)); });
     connect(m_commits, &CommitView::reorderRequested, this, [this](const QString &base, const QStringList &ids, const QString &tip) {
-        // the todo lists every commit it keeps: one made since history loaded would be dropped
-        if (m_repo->opRunning() || !m_repo->headIs(tip)) {
+        // the todo lists every commit it keeps: one made since history loaded
+        // would be dropped. Checked again after the conflict check and the question.
+        const auto refused = [this, tip] {
+            if (!m_repo->opRunning() && m_repo->headIs(tip)) return false;
             m_commits->endReorder();
-            return void(QMessageBox::information(this, QStringLiteral("Reorder"),
+            QMessageBox::information(this, QStringLiteral("Reorder"),
                 m_repo->opRunning() ? QStringLiteral("Another git command is running. Drag again when it is done.")
-                                    : QStringLiteral("The branch changed since the history was shown. Drag again on the new history.")));
-        }
-        QVariantList items;
-        for (const QString &id : ids) items << QVariantMap{{"id", id}, {"action", "pick"}};
-        m_repo->rebase(base, items, {}, [this](bool) { m_commits->endReorder(); });
+                                    : QStringLiteral("The branch changed since the history was shown. Drag again on the new history."));
+            return true;
+        };
+        if (refused()) return;
+
+        // a drop that replays cleanly is rebased at once; one that would stop
+        // on a conflict asks first, at the mouse
+        QtConcurrent::run([root = m_repo->path(), base, ids] { return gitload::firstConflict(root, base, ids); })
+            .then(this, [this, base, ids, refused, root = m_repo->path()](const gitload::PickConflict &conflict) {
+                if (m_repo->path() != root) return m_commits->endReorder();
+                if (!conflict.paths.isEmpty() && !confirmConflictingReorder(conflict)) return m_commits->endReorder();
+                if (refused()) return;
+                QVariantList items;
+                for (const QString &id : ids) items << QVariantMap{{"id", id}, {"action", "pick"}};
+                m_repo->rebase(base, items, {}, [this](bool) { m_commits->endReorder(); });
+            });
     });
     connect(m_commits, &CommitView::currentChanged, this, &MainWindow::onCurrentChanged);
 
@@ -1302,6 +1318,22 @@ void MainWindow::sendDemoKeys(const QString &keys) {
         QKeyEvent ev(QEvent::KeyPress, key, move ? Qt::AltModifier : Qt::NoModifier, move ? QString() : QString(c));
         QApplication::sendEvent(target, &ev);
     }
+}
+
+// A small menu where the commit was dropped: the files the new order would
+// stop on, and the two ways on. Esc or a click elsewhere puts it back.
+bool MainWindow::confirmConflictingReorder(const gitload::PickConflict &conflict) {
+    QMenu menu(this);
+    const int shown = std::min<int>(int(conflict.paths.size()), 4);
+    QStringList lines = conflict.paths.mid(0, shown);
+    if (conflict.paths.size() > shown) lines << QStringLiteral("and %1 more").arg(conflict.paths.size() - shown);
+    menu.addSection(QStringLiteral("This order conflicts at \u201c%1\u201d").arg(conflict.commit.left(60))); // quotes
+    for (const QString &l : lines) menu.addAction(l)->setEnabled(false);
+    menu.addSeparator();
+    QAction *go = menu.addAction(QStringLiteral("Reorder and resolve the conflicts"));
+    menu.addAction(QStringLiteral("Put it back"));
+    if (qEnvironmentVariableIsSet("TOWEL_DEMO_SCRIPT")) return qEnvironmentVariableIsSet("TOWEL_DEMO_FORCE"); // a scripted run puts it back, or goes on with TOWEL_DEMO_FORCE
+    return menu.exec(QCursor::pos()) == go;
 }
 
 void MainWindow::runDemo() {
