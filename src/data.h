@@ -9,6 +9,10 @@
 #include <cstdint>
 #include <vector>
 
+// A commit id as Towel shows and copies it: 8 hex digits everywhere, one width
+// for every column. (git's 7 starts to repeat in repositories of 100k objects.)
+inline QString shortId(const QString &id) { return id.left(8); }
+
 // One line segment of the commit graph inside a single row.
 //  k = 0: lane passes straight through (top -> bottom at lane a)
 //  k = 1: lane a (top) flows into this row's node at lane b

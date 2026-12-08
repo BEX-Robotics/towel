@@ -829,7 +829,7 @@ DiffData blame(const QString &root, const QString &id, const QString &path) {
         return res;
     }
     Hunk h = {};
-    h.header = id == QLatin1String("WIP") ? QStringLiteral("Blame of the working tree") : QStringLiteral("Blame at ") + id.left(7);
+    h.header = id == QLatin1String("WIP") ? QStringLiteral("Blame of the working tree") : QStringLiteral("Blame at ") + shortId(id);
     QHash<QByteArray, int> index;
     int cur = -1;
     for (const QByteArray &raw : p.readAllStandardOutput().split('\n')) {

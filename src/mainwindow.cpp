@@ -901,7 +901,7 @@ void MainWindow::commitMenu(int row, const QPoint &pos) {
         menu.addAction(QStringLiteral("Edit message…"), this, &MainWindow::editMessage);
     }
     menu.addSeparator();
-    menu.addAction(QStringLiteral("Copy short SHA"), this, [this, id] { m_repo->copy(id.left(7)); });
+    menu.addAction(QStringLiteral("Copy short SHA"), this, [this, id] { m_repo->copy(shortId(id)); });
     menu.addAction(QStringLiteral("Copy full SHA"), this, [this, id] { m_repo->copy(id); });
     menu.exec(pos);
 }
@@ -1167,7 +1167,7 @@ std::vector<PaletteCommand> MainWindow::paletteCommands() {
     };
     const bool onWork = m_selectedID == QLatin1String("WIP") || m_selectedID.isEmpty(); // then from HEAD, by its name: no git read here
     const QString here = !onWork ? m_selectedID : m_repo->head() == QLatin1String("(no commits)") ? QString() : m_repo->head();
-    if (!here.isEmpty()) c.push_back({QStringLiteral("New branch here…"), onWork ? here : here.left(7), [this, here] { createBranch(here); }});
+    if (!here.isEmpty()) c.push_back({QStringLiteral("New branch here…"), onWork ? here : shortId(here), [this, here] { createBranch(here); }});
     for (const QVariant &v : m_repo->branches()) {
         const QVariantMap b = v.toMap();
         if (b.value("current").toBool()) continue;
