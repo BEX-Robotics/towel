@@ -350,7 +350,7 @@ void DiffArea::mouseMoveEvent(QMouseEvent *e) {
         viewport()->setCursor(b && b->time ? Qt::PointingHandCursor : Qt::ArrowCursor);
         viewport()->setToolTip(!b ? QString() : !b->time ? QStringLiteral("Not committed yet")
             : QStringLiteral("%1\n%2 · %3\n%4 · click to go to the commit").arg(b->summary, b->author,
-                  QLocale().toString(QDateTime::fromSecsSinceEpoch(b->time), QLocale::LongFormat), b->id.left(7)));
+                  QLocale().toString(QDateTime::fromSecsSinceEpoch(b->time), QLocale::LongFormat), shortId(b->id)));
 
         return QAbstractScrollArea::mouseMoveEvent(e);
     }
@@ -536,8 +536,8 @@ void DiffArea::paintBlame(QPainter &p, int row, int top, int h) const {
     const int ww = fm.horizontalAdvance(when);
     p.setPen(theme::faint);
     p.setFont(theme::monoFont(11));
-    p.drawText(box, Qt::AlignVCenter, b.id.left(7));
-    const int sx = QFontMetrics(p.font()).horizontalAdvance(b.id.left(7)) + theme::z(8);
+    p.drawText(box, Qt::AlignVCenter, shortId(b.id));
+    const int sx = QFontMetrics(p.font()).horizontalAdvance(shortId(b.id)) + theme::z(8);
     p.setFont(theme::uiFont(11));
     p.setPen(theme::dim);
     p.drawText(box.adjusted(sx, 0, -ww - theme::z(8), 0), Qt::AlignVCenter, fm.elidedText(b.author, Qt::ElideRight, box.width() - sx - ww - theme::z(8)));

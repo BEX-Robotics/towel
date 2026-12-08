@@ -1,5 +1,6 @@
 #include "rebaseview.h"
 #include "avatars.h"
+#include "data.h"
 #include "theme.h"
 
 #include <QHBoxLayout>
@@ -241,7 +242,7 @@ void RebaseList::paintEvent(QPaintEvent *) {
         p.setRenderHint(QPainter::Antialiasing, false);
         p.setFont(mono);
         p.setPen(theme::faint);
-        p.drawText(QRect(ax + 28, y, 70, rowHeight()), Qt::AlignVCenter, m.value("id").toString().left(7));
+        p.drawText(QRect(ax + 28, y, 70, rowHeight()), Qt::AlignVCenter, shortId(m.value("id").toString()));
 
         // summary; folded rows are indented with an arrow into the commit below
         int tx = pr.right() + 14;
@@ -334,7 +335,7 @@ void RebaseView::start(const QString &base, const QString &branch, const QVarian
     m_title->setText(QStringLiteral("Rebase %1 · %2 commits onto %3")
             .arg(branch)
             .arg(items.size())
-            .arg(base.isEmpty() ? QStringLiteral("the root") : base.left(7)));
+            .arg(base.isEmpty() ? QStringLiteral("the root") : shortId(base)));
     m_list->setItems(items);
     m_list->setFocus();
 }

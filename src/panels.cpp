@@ -460,9 +460,9 @@ QPushButton *DetailsPanel::shaChip(QWidget *parent) {
     auto copy = [this](const QString &text) {
         QApplication::clipboard()->setText(text);
         m_sha->setText(QStringLiteral("copied ✓"));
-        QTimer::singleShot(1200, this, [this] { m_sha->setText(m_id.left(7)); });
+        QTimer::singleShot(1200, this, [this] { m_sha->setText(shortId(m_id)); });
     };
-    connect(m_sha, &QPushButton::clicked, this, [this, copy] { copy(m_id.left(7)); }); // what it shows
+    connect(m_sha, &QPushButton::clicked, this, [this, copy] { copy(shortId(m_id)); }); // what it shows
     m_sha->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_sha, &QWidget::customContextMenuRequested, this, [this, copy](const QPoint &pos) {
         QMenu menu;
@@ -611,7 +611,7 @@ void DetailsPanel::setDetails(const QVariantMap &d, int laneColor, int rewordSta
     m_author->setText(d.value("author").toString());
     const QString fmt = QStringLiteral("ddd d MMM yyyy, HH:mm");
     m_when->setText(QStringLiteral("authored ") + QLocale().toString(QDateTime::fromMSecsSinceEpoch(d.value("time").toLongLong()), fmt));
-    m_sha->setText(m_id.left(7));
+    m_sha->setText(shortId(m_id));
     const QString committer = d.value("committer").toString();
     m_committer->setVisible(!wip && !committer.isEmpty() && committer != d.value("author").toString());
     m_committer->setText(QStringLiteral("committed by %1 · %2")
@@ -628,7 +628,7 @@ void DetailsPanel::setDetails(const QVariantMap &d, int laneColor, int rewordSta
     pl->setText(parents.size() > 1 ? QStringLiteral("parents") : QStringLiteral("parent"));
     m_parentsLayout->addWidget(pl);
     for (const QString &pid : parents) {
-        auto *b = new QPushButton(pid.left(7), m_parentsRow);
+        auto *b = new QPushButton(shortId(pid), m_parentsRow);
         b->setProperty("chip", true);
         b->setFont(theme::monoFont(12));
         b->setCursor(Qt::PointingHandCursor);
@@ -651,13 +651,13 @@ void DetailsPanel::showCompare(const QVariantMap &d) {
     const QString from = d.value("from").toString(), to = d.value("to").toString();
     const bool wip = to == QLatin1String("WIP");
     m_summary->setText(wip ? QStringLiteral("Comparing with the working tree") : QStringLiteral("Comparing two commits"));
-    QString body = QStringLiteral("from  %1  %2\nto      %3  %4").arg(from.left(7), d.value("fromSummary").toString(),
-        wip ? QStringLiteral("·······") : to.left(7), d.value("toSummary").toString());
+    QString body = QStringLiteral("from  %1  %2\nto      %3  %4").arg(shortId(from), d.value("fromSummary").toString(),
+        wip ? QStringLiteral("········") : shortId(to), d.value("toSummary").toString());
     if (d.contains("toOnly")) {
         const int toOnly = d.value("toOnly").toInt(), fromOnly = d.value("fromOnly").toInt();
         auto commits = [](int n) { return n == 1 ? QStringLiteral("1 commit") : QStringLiteral("%1 commits").arg(n); };
-        body += QStringLiteral("\n\n%1 has %2 that %3 doesn't").arg(to.left(7), commits(toOnly), from.left(7));
-        if (fromOnly) body += QStringLiteral(", and %1 has %2 of its own").arg(from.left(7), commits(fromOnly));
+        body += QStringLiteral("\n\n%1 has %2 that %3 doesn't").arg(shortId(to), commits(toOnly), shortId(from));
+        if (fromOnly) body += QStringLiteral(", and %1 has %2 of its own").arg(shortId(from), commits(fromOnly));
         body += QLatin1Char('.');
     }
     body += QStringLiteral("\n\nCtrl+click another commit to compare with it instead, click one to leave.");
