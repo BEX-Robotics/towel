@@ -37,6 +37,9 @@ class MainWindow : public QMainWindow {
 public:
     explicit MainWindow(QWidget *parent = nullptr);
     bool confirmConflictingReorder(const gitload::PickConflict &conflict);
+    bool historyRewriteRefused(const QString &tip, const QString &what, bool reorder = false); // reorder: a refused drop snaps back
+    void squash(const QList<int> &rows);
+    void rangeMenu(const QList<int> &rows, const QPoint &pos);
     void runDemo(); // dev aid: TOWEL_DEMO_* env vars
     void sendDemoKeys(const QString &keys);
 

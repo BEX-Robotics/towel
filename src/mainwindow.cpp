@@ -256,16 +256,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
     connect(m_detailsTimer, &QTimer::timeout, this, [this] { m_repo->loadDetails(m_selectedID); });
     connect(m_commits, &CommitView::compareRequested, this, [this](int row) { setCompare(m_repo->commits()->idAt(row)); });
     connect(m_commits, &CommitView::reorderRequested, this, [this](const QString &base, const QStringList &ids, const QString &tip) {
-        // the todo lists every commit it keeps: one made since history loaded
-        // would be dropped. Checked again after the conflict check and the question.
-        const auto refused = [this, tip] {
-            if (!m_repo->opRunning() && m_repo->headIs(tip)) return false;
-            m_commits->endReorder();
-            QMessageBox::information(this, QStringLiteral("Reorder"),
-                m_repo->opRunning() ? QStringLiteral("Another git command is running. Drag again when it is done.")
-                                    : QStringLiteral("The branch changed since the history was shown. Drag again on the new history."));
-            return true;
-        };
+        // checked again after the conflict check and the question
+        const auto refused = [this, tip] { return historyRewriteRefused(tip, QStringLiteral("Reorder"), true); };
         if (refused()) return;
 
         // a drop that replays cleanly is rebased at once; one that would stop
@@ -848,6 +840,28 @@ void MainWindow::autoFetch(QPushButton *fetch) {
     timer->start();
 }
 
+// The menu for several commits selected together.
+void MainWindow::rangeMenu(const QList<int> &rows, const QPoint &pos) {
+    QMenu menu(this);
+    const std::vector<int> &chain = m_repo->commits()->movable();
+    std::vector<int> at;
+    for (const int r : rows)
+        if (const auto it = std::find(chain.begin(), chain.end(), r); it != chain.end()) at.push_back(int(it - chain.begin()));
+    std::sort(at.begin(), at.end());
+    const bool ok = at.size() == size_t(rows.size()) && at.back() - at.front() + 1 == int(at.size());
+    QAction *a = menu.addAction(QStringLiteral("Squash %1 commits into one").arg(rows.size()), this, [this, rows] { squash(rows); });
+    if (!ok) {
+        a->setEnabled(false);
+        menu.addAction(QStringLiteral("(only unpushed commits of the current branch, one after another)"))->setEnabled(false);
+    }
+    menu.addSeparator();
+    QStringList ids;
+    for (const int r : rows)
+        if (const QString id = m_repo->commits()->idAt(r); id != QLatin1String("WIP")) ids << shortId(id);
+    menu.addAction(QStringLiteral("Copy %1 short SHAs").arg(ids.size()), this, [this, ids] { m_repo->copy(ids.join(QLatin1Char(' '))); });
+    menu.exec(pos);
+}
+
 void MainWindow::commitMenu(int row, const QPoint &pos) {
     const QString id = m_repo->commits()->idAt(row);
     if (id.isEmpty()) return;
@@ -865,6 +879,8 @@ void MainWindow::commitMenu(int row, const QPoint &pos) {
         menu.exec(pos);
         return;
     }
+
+    if (const QList<int> rows = m_commits->selection(); rows.size() > 1) return rangeMenu(rows, pos);
 
     // branches pointing here
     QList<QVariantMap> here;
@@ -1320,6 +1336,56 @@ void MainWindow::sendDemoKeys(const QString &keys) {
     }
 }
 
+// A rebase todo lists every commit it keeps: one made since the history was
+// loaded would be dropped. Also refused while another git command runs.
+bool MainWindow::historyRewriteRefused(const QString &tip, const QString &what, bool reorder) {
+    if (!m_repo->opRunning() && m_repo->headIs(tip)) return false;
+    if (reorder) m_commits->endReorder(); // only its own: another reorder may be the command running
+    QMessageBox::information(this, what,
+        m_repo->opRunning() ? QStringLiteral("Another git command is running. Try again when it is done.")
+                            : QStringLiteral("The branch changed since the history was shown. Try again on the new history."));
+    return true;
+}
+
+// The selected commits become one: the oldest takes the others' changes and
+// all their messages, oldest first; the commits above are picked as they were.
+// Only unpushed commits of the current branch, one after another.
+void MainWindow::squash(const QList<int> &rows) {
+    CommitModel *model = m_repo->commits();
+    const std::vector<int> &chain = model->movable();
+    std::vector<int> at;
+    for (const int r : rows) {
+        const auto it = std::find(chain.begin(), chain.end(), r);
+        if (it == chain.end()) return;
+        at.push_back(int(it - chain.begin()));
+    }
+    std::sort(at.begin(), at.end());
+    if (at.empty() || at.back() - at.front() + 1 != int(at.size())) return; // a gap would fold in the commits between
+    const int oldest = at.back();
+    const QString base = oldest + 1 < int(chain.size()) ? model->idAt(chain[oldest + 1]) : model->movableBase();
+    QStringList ids, squashed;
+    for (int i = 0; i <= oldest; ++i) ids << model->idAt(chain[i]);
+    for (int i = at.front(); i <= oldest; ++i) squashed << model->idAt(chain[i]);
+    const QString tip = ids.front();
+    if (historyRewriteRefused(tip, QStringLiteral("Squash"))) return;
+    QtConcurrent::run([root = m_repo->path(), squashed] { return gitload::messages(root, squashed); })
+        .then(this, [this, base, ids, squashed, tip, root = m_repo->path()](const QStringList &msgs) {
+            if (m_repo->path() != root || msgs.size() != squashed.size() || historyRewriteRefused(tip, QStringLiteral("Squash"))) return;
+            QStringList oldestFirst(msgs.crbegin(), msgs.crend());
+            QVariantList items;
+            for (const QString &id : ids) {
+                const int k = int(squashed.indexOf(id));
+                if (k < 0)
+                    items << QVariantMap{{"id", id}, {"action", "pick"}};
+                else if (k == squashed.size() - 1)
+                    items << QVariantMap{{"id", id}, {"action", "pick"}, {"message", oldestFirst.join(QStringLiteral("\n\n"))}, {"original", msgs[k]}};
+                else
+                    items << QVariantMap{{"id", id}, {"action", "fixup"}};
+            }
+            m_repo->rebase(base, items, {}, {});
+        });
+}
+
 // A small menu where the commit was dropped: the files the new order would
 // stop on, and the two ways on. Esc or a click elsewhere puts it back.
 bool MainWindow::confirmConflictingReorder(const gitload::PickConflict &conflict) {
@@ -1371,6 +1437,10 @@ void MainWindow::demoStep(const QString &step) {
         startRebase(arg); // then key: steps go to the list
     else if (step.startsWith(QLatin1String("drag"))) // drag:from:to rows of the graph, draghold: without letting go
         m_commits->demoDrag(arg.section(QLatin1Char(':'), 0, 0).toInt(), arg.section(QLatin1Char(':'), 1, 1).toInt(), step.startsWith(QLatin1String("drag:")));
+    else if (step.startsWith(QLatin1String("shift:"))) // shift:n extends the graph selection to row n, as Shift+click
+        m_commits->extendTo(arg.toInt());
+    else if (step == QLatin1String("squash")) // the selected commits, as the menu's Squash
+        squash(m_commits->selection());
     else if (step == QLatin1String("rebasego"))
         m_rebase->findChildren<QPushButton *>().last()->click();
     else if (step.startsWith(QLatin1String("pushto:"))) m_repo->pushPart(arg, false);

@@ -48,4 +48,7 @@ struct PickConflict {
 };
 
 PickConflict firstConflict(const QString &root, const QString &base, const QStringList &ids);
+
+// The full messages of `ids`, in the same order; empty when one can't be read.
+QStringList messages(const QString &root, const QStringList &ids);
 } // namespace gitload
