@@ -1193,4 +1193,17 @@ PickConflict firstConflict(const QString &root, const QString &base, const QStri
     return {};
 }
 
+QStringList messages(const QString &root, const QStringList &ids) {
+    GRepo repo;
+    if (!openRepo(repo, root)) return {};
+    QStringList out;
+    for (const QString &id : ids) {
+        GCommit c;
+        git_oid oid;
+        if (git_oid_fromstr(&oid, id.toLatin1().constData()) || git_commit_lookup(c.out(), repo, &oid)) return {};
+        out << u8(git_commit_message(c)).trimmed();
+    }
+    return out;
+}
+
 } // namespace gitload

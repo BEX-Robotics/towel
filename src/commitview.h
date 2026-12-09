@@ -16,6 +16,8 @@ public:
 
     int current() const { return m_current; }
     void setCurrent(int row, bool ensureVisible = true);
+    void extendTo(int row);       // the selection from where it started to `row`
+    QList<int> selection() const; // rows selected, newest first; the current one alone when no range
     void setCompare(int row); // the second commit of a comparison, outlined; -1 for none
     void endReorder();        // after the rebase that applied a reorder: show history as it is
     void demoDrag(int fromRow, int toRow, bool release); // dev aid: drag a row onto another, as a mouse would
@@ -76,6 +78,7 @@ private:
     void dragTo(int y);
     void endDrag(bool keep); // keep: the order it reached, else the one before it
     void moveCurrent(int delta);
+    bool selected(int slot) const;
     void applyOrder();
     std::vector<int> m_order; // content row per slot while a reorder is made or applied, else empty
     std::vector<int> m_beforeDrag;
@@ -90,6 +93,8 @@ private:
 
     CommitModel *m_model;
     int m_current = -1;
+    int m_anchor = -1;       // where a Shift-selection started; -1: none
+    bool m_extending = false; // setCurrent keeps the selection
     int m_hover = -1;
     int m_compare = -1;
     // row = one line of message text plus padding that grows slower than the text

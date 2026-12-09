@@ -86,6 +86,7 @@ CommitView::CommitView(CommitModel *model, QWidget *parent) : QAbstractScrollAre
         }
         m_pressSlot = -1; // a press before the reload points at a row that may hold another commit now
         m_order.clear();  // rows renumbered; while a reorder applies, the history as it stands
+        m_anchor = -1;
         relayout();
         viewport()->update();
     });
@@ -156,10 +157,37 @@ void CommitView::setCurrent(int row, bool ensureVisible) {
         else if (top + rowHeight() > sv + h)
             verticalScrollBar()->setValue(top + rowHeight() - h);
     }
+    if (!m_extending && m_anchor >= 0) {
+        m_anchor = -1;
+        viewport()->update();
+    }
     if (row == m_current) return;
     m_current = row;
     viewport()->update();
     emit currentChanged(row);
+}
+
+// Shift+click, Shift+Up/Down: the selection runs from where it started to `row`.
+void CommitView::extendTo(int row) {
+    if (m_anchor < 0) m_anchor = m_current;
+    m_extending = true;
+    setCurrent(row);
+    m_extending = false;
+    viewport()->update();
+}
+
+QList<int> CommitView::selection() const {
+    if (m_anchor < 0 || m_anchor == m_current || m_current < 0) return {m_current};
+    const int a = slotOf(m_anchor), b = slotOf(m_current);
+    QList<int> rows;
+    for (int slot = std::min(a, b); slot <= std::max(a, b); ++slot) rows << contentAt(slot);
+    return rows;
+}
+
+bool CommitView::selected(int slot) const {
+    if (m_anchor < 0 || m_current < 0) return false;
+    const int a = slotOf(m_anchor), b = slotOf(m_current);
+    return slot >= std::min(a, b) && slot <= std::max(a, b);
 }
 
 // ---------- painting ----------
@@ -344,7 +372,7 @@ void CommitView::paintRow(QPainter &p, int slot, int y) {
     const bool gap = m_dragging && slot == m_model->movable()[m_dragAt]; // where the dragged commit would land
     const bool cur = row == m_current && !gap;
 
-    if (cur || (row == m_compare && !gap)) {
+    if (cur || (row == m_compare && !gap) || (selected(slot) && !gap)) {
         p.fillRect(0, y, w, rowHeight(), theme::selection);
         p.fillRect(0, y, 3, rowHeight(), lane);
     } else if (slot == m_hover && !m_dragging)
@@ -507,6 +535,7 @@ int CommitView::deepestChanged() const {
 void CommitView::startDrag() {
     if (m_order.empty()) m_order = m_model->movable();
     m_beforeDrag = m_order;
+    m_anchor = -1;
     m_dragAt = chainIndex(m_pressSlot);
     m_grab = m_pressY - (m_pressSlot * rowHeight() - verticalScrollBar()->value());
     m_dragging = true;
@@ -608,9 +637,14 @@ void CommitView::mousePressEvent(QMouseEvent *e) {
     if (slot < 0) return;
     const int r = contentAt(slot);
     if (e->modifiers() & Qt::ControlModifier) {
+        if (m_anchor >= 0) { // a comparison is of two commits, not of a range
+            m_anchor = -1;
+            viewport()->update();
+        }
         if (r != m_current) emit compareRequested(r);
         return;
     }
+    if (e->modifiers() & Qt::ShiftModifier) return extendTo(r);
     m_pressSlot = slot;
     m_pressY = int(e->position().y());
     if (m_compare >= 0) emit compareRequested(-1);
@@ -636,7 +670,7 @@ void CommitView::contextMenuEvent(QContextMenuEvent *e) {
     const int slot = rowAt(e->pos().y());
     if (slot < 0 || m_dragging) return;
     const int r = contentAt(slot);
-    setCurrent(r, false);
+    if (!selected(slot)) setCurrent(r, false); // a right-click inside the selection keeps it
     emit menuRequested(r, e->globalPos());
 }
 
@@ -666,7 +700,8 @@ void CommitView::leaveEvent(QEvent *) {
 void CommitView::keyPressEvent(QKeyEvent *e) {
     const int page = std::max(1, viewport()->height() / rowHeight());
     const int slot = slotOf(m_current), last = m_model->count() - 1;
-    const bool move = (e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier)) == (Qt::ControlModifier | Qt::ShiftModifier); // Ctrl+Shift+arrow
+    const auto mods = e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier);
+    const bool move = mods == (Qt::ControlModifier | Qt::ShiftModifier), extend = mods == Qt::ShiftModifier; // Ctrl+Shift+arrow, Shift+arrow
     switch (e->key()) {
     case Qt::Key_Escape:
         if (m_dragging)
@@ -676,9 +711,9 @@ void CommitView::keyPressEvent(QKeyEvent *e) {
         break;
 
     case Qt::Key_Down:
-    case Qt::Key_J: move ? moveCurrent(1) : setCurrent(contentAt(std::min(last, slot + 1))); break;
+    case Qt::Key_J: move ? moveCurrent(1) : extend ? extendTo(contentAt(std::min(last, slot + 1))) : setCurrent(contentAt(std::min(last, slot + 1))); break;
     case Qt::Key_Up:
-    case Qt::Key_K: move ? moveCurrent(-1) : setCurrent(contentAt(std::max(0, slot - 1))); break;
+    case Qt::Key_K: move ? moveCurrent(-1) : extend ? extendTo(contentAt(std::max(0, slot - 1))) : setCurrent(contentAt(std::max(0, slot - 1))); break;
     case Qt::Key_PageDown: setCurrent(contentAt(std::min(last, slot + page))); break;
     case Qt::Key_PageUp: setCurrent(contentAt(std::max(0, slot - page))); break;
     case Qt::Key_Home: setCurrent(contentAt(0)); break;
