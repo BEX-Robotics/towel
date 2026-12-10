@@ -575,8 +575,10 @@ void MainWindow::onLoaded() {
     m_sidebar->setGraphNote(graphNote());
     if (m_openFile.isEmpty()) m_center->setCurrentWidget(m_commits);
     int i = m_selectedID.isEmpty() ? -1 : m_repo->commits()->indexOf(m_selectedID);
+    if (i < 0) i = m_repo->commits()->rewrittenAs(m_selectedWhen, m_selectedAuthor, m_selectedRow); // a reword, reorder or rebase gave it a new id
     if (i < 0) i = 0;
     m_selectedID = m_repo->commits()->idAt(i);
+    rememberSelected(i);
     m_commits->setCurrent(i);
     m_commitPanel->setRepoKey(m_repo->path());
     m_commitPanel->setBranch(m_repo->detached() ? QString() : m_repo->head());
@@ -598,10 +600,20 @@ void MainWindow::onLoaded() {
     if (m_center->currentWidget() == m_commits) m_commits->setFocus();
 }
 
+// What survives a rewrite of the selected commit: its author and the time
+// they wrote it. A new message, order or parent changes the id, not these.
+void MainWindow::rememberSelected(int row) {
+    const CommitRow *r = m_repo->commits()->row(row);
+    m_selectedRow = row;
+    m_selectedWhen = r && !r->wip ? r->time : 0;
+    m_selectedAuthor = r && !r->wip ? m_repo->commits()->authorOf(r) : QString();
+}
+
 void MainWindow::onCurrentChanged(int row) {
     const QString id = m_repo->commits()->idAt(row);
     if (id.isEmpty() || id == m_selectedID) return;
     m_selectedID = id;
+    rememberSelected(row);
     m_compareWith.clear();
     m_commits->setCompare(-1);
     if (!m_openFile.isEmpty()) closeDiff();

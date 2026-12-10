@@ -4,6 +4,7 @@
 #include <QProcess>
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 
 namespace {
@@ -211,6 +212,18 @@ void CommitModel::countBlast() {
         }
         emit blastReady();
     });
+}
+
+int CommitModel::rewrittenAs(qint64 when, const QString &author, int near) const {
+    if (!when) return -1;
+    int best = -1;
+    auto score = [&](int i) { return (m_rows[size_t(i)].onHead ? 0 : 1 << 30) + std::abs(i - near); }; // ties (a scripted series in one second): the nearest
+    for (int i = 0; i < int(m_rows.size()); ++i) {
+        const CommitRow &r = m_rows[size_t(i)];
+        if (r.wip || r.time != when || authorOf(&r) != author) continue;
+        if (best < 0 || score(i) < score(best)) best = i;
+    }
+    return best;
 }
 
 int CommitModel::indexOf(const QString &id) const {
