@@ -39,6 +39,7 @@ public:
     bool confirmConflictingReorder(const gitload::PickConflict &conflict);
     bool historyRewriteRefused(const QString &tip, const QString &what, bool reorder = false); // reorder: a refused drop snaps back
     void squash(const QList<int> &rows);
+    void rememberSelected(int row);
     void rangeMenu(const QList<int> &rows, const QPoint &pos);
     void runDemo(); // dev aid: TOWEL_DEMO_* env vars
     void sendDemoKeys(const QString &keys);
@@ -105,6 +106,9 @@ private:
     QPlainTextEdit *m_opLog;
 
     QString m_selectedID;
+    qint64 m_selectedWhen = 0; // its author time and author, to find it again after a rewrite
+    QString m_selectedAuthor;
+    int m_selectedRow = 0;
     QString m_compareWith; // Ctrl+clicked second commit (or WIP); empty when not comparing
     QString shownID() const; // the selected commit, or "older..newer" while comparing
     void setCompare(const QString &id);

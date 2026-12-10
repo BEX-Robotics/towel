@@ -49,6 +49,7 @@ public:
     QString movableBase() const { return m_movableBase; }
 
     int indexOf(const QString &id) const;
+    int rewrittenAs(qint64 when, const QString &author, int near) const; // the row with that author time and author, current branch first, then nearest `near`; -1: none
     QString idAt(int i) const { return row(i) ? m_rows[i].id() : QString(); }
 
     // Background search over messages, authors, SHAs and refs; "file:path"
