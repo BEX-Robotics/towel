@@ -903,6 +903,7 @@ void MainWindow::commitMenu(int row, const QPoint &pos) {
         menu.addSeparator();
         menu.addAction(QStringLiteral("Edit message…"), this, &MainWindow::editMessage);
         menu.addAction(QStringLiteral("Interactive rebase from here…"), this, [this, id] { startRebase(id); });
+        addMoveActions(&menu);
     }
 
     menu.addSeparator();
@@ -946,6 +947,17 @@ void MainWindow::addPushActions(QMenu *menu, const QString &id) {
     menu->addSeparator();
     menu->addAction(QStringLiteral("Push up to here"), this, [this, id] { m_repo->pushPart(id, false); });
     menu->addAction(QStringLiteral("Push only this commit"), this, [this, id] { m_repo->pushPart(id, true); });
+}
+
+// Up and Down move the selected unpushed commit one place, as Ctrl+Shift+Up/Down do.
+void MainWindow::addMoveActions(QMenu *menu) {
+    for (const int delta : {-1, 1}) {
+        if (!m_commits->canMove(delta))
+            continue;
+
+        QAction *a = menu->addAction(delta < 0 ? QStringLiteral("Move up") : QStringLiteral("Move down"), this, [this, delta] { m_commits->moveCurrent(delta); });
+        a->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | (delta < 0 ? Qt::Key_Up : Qt::Key_Down)));
+    }
 }
 
 // Checkout of the branches pointing at `id` or of `id` itself, and new refs on it.

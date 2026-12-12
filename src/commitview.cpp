@@ -623,10 +623,17 @@ void CommitView::endDrag(bool keep) {
     viewport()->update();
 }
 
+bool CommitView::canMove(int delta) const {
+    const int i = chainIndex(slotOf(m_current)), j = i + delta;
+    return i >= 0 && j >= 0 && j < int(m_model->movable().size()) && !m_applying && !m_dragging;
+}
+
 // Ctrl+Shift+Up/Down: the selected commit one place up or down.
 void CommitView::moveCurrent(int delta) {
+    if (!canMove(delta))
+        return;
+
     const int i = chainIndex(slotOf(m_current)), j = i + delta;
-    if (i < 0 || j < 0 || j >= int(m_model->movable().size()) || m_applying || m_dragging) return;
     if (m_order.empty()) m_order = m_model->movable();
     std::swap(m_order[i], m_order[j]);
     applyOrder();
@@ -790,6 +797,8 @@ bool CommitView::viewportEvent(QEvent *e) {
                 for (const auto &g : m_model->refs(slot)) refs << g.name;
                 tip = m_model->summary(r);
                 if (!refs.isEmpty()) tip = refs.join(QStringLiteral(", ")) + QStringLiteral("\n") + tip;
+                if (chainIndex(slot) >= 0 && m_model->movable().size() > 1 && !m_applying)
+                    tip += QStringLiteral("\n\nDrag to reorder (or Ctrl+Shift+Up / Down)");
             } else
                 tip = m_model->authorOf(row);
         }
