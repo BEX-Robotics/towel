@@ -143,7 +143,7 @@ void CommitView::fitColumns() {
 bool CommitView::titlesCut() const {
     const int sv = verticalScrollBar()->value(), h = viewport()->height();
     const int first = std::max(0, sv / rowHeight() - h / rowHeight()), last = std::min(m_model->count() - 1, (sv + 2 * h) / rowHeight());
-    const int avail = viewport()->width() - dateWidth() - blastWidth() - authorWidth() - 12 - m_refsWidthCache - m_graphWidthCache - 6;
+    const int avail = viewport()->width() - dateWidth() - blastWidth() - authorWidth() - 12 - m_refsWidthCache - m_graphWidthCache - titleGap();
     const QFontMetrics fm(theme::uiFont(13));
     const int gap = m_dragging ? m_model->movable()[m_dragAt] : -1; // the slot the dragged commit leaves empty
     for (int slot = first; slot <= last; ++slot) {
@@ -486,7 +486,7 @@ void CommitView::paintRow(QPainter &p, int slot, int y) {
     const auto &refs = m_model->refs(slot); // labels stay: the branch still ends at the top slot
     const int dw = dateWidth(), aw = authorWidth(), bw = blastWidth();
     const qreal right = w - dw - bw - aw - 12;
-    qreal x = rw + gw + 6;
+    qreal x = rw + gw + titleGap();
     if (rw && !refs.isEmpty()) paintRefColumn(p, refs, lane, m_model->row(slot)->col, cy);
     paintGraph(p, slot, gap ? -1 : row, QRectF(rw, y, gw, rowHeight()));
     if (gap) {
@@ -503,7 +503,7 @@ void CommitView::paintRow(QPainter &p, int slot, int y) {
         const qreal cw = paintChip(p, refs[i], lane, x, cy, last ? room : std::min<qreal>(room, 220));
         if (cw == 0) break;
         x += cw + 6;
-        if (!last && x > gw + 6 + 2 * 220) {
+        if (!last && x > gw + titleGap() + 2 * 220) {
             p.setFont(theme::uiFont(11));
             p.setPen(theme::dim);
             const QString more = QStringLiteral("+%1").arg(refs.size() - i - 1);
@@ -593,7 +593,7 @@ void CommitView::paintLifted(QPainter &p) {
     p.drawRoundedRect(box, radius, radius);
     const CommitRow *slot = m_model->row(m_model->movable()[m_dragAt]);
     paintNode(p, r, refsWidth() + 10 + laneWidth() * slot->col + laneWidth() / 2.0, y + rh / 2.0);
-    const int x = refsWidth() + m_graphWidthCache + 6;
+    const int x = refsWidth() + m_graphWidthCache + titleGap();
     const int right = w - dateWidth() - blastWidth() - authorWidth() - 12;
     const QFont f = theme::uiFont(13);
     p.setFont(f);

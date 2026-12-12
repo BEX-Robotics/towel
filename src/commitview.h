@@ -50,6 +50,7 @@ private:
     void relayout();
     int rowAt(int y) const;
     int graphWidth(int minLanes) const;
+    int titleGap() const { return theme::z(10); } // from the graph to the title
     int m_graphWidthCache = 60;
     int m_refsWidthCache = 0; // set with the graph's by fitColumns, on each paint
     void fitColumns();
