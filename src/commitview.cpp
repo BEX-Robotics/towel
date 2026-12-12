@@ -106,7 +106,7 @@ CommitView::CommitView(CommitModel *model, QWidget *parent) : QAbstractScrollAre
 
 // As wide as the lanes on screen (plus a page either side, so it doesn't
 // twitch on every scroll step), not the widest point anywhere in history.
-int CommitView::graphWidth() const {
+int CommitView::graphWidth(int minLanes) const {
     const int sv = verticalScrollBar()->value(), h = viewport()->height();
     const int first = std::max(0, sv / rowHeight() - h / rowHeight()), last = std::min(m_model->count() - 1, (sv + 2 * h) / rowHeight());
     int lanes = 1;
@@ -116,13 +116,62 @@ int CommitView::graphWidth() const {
         const Edge *e = m_model->edgesOf(row);
         for (int k = 0; k < row->edgeCount; ++k) lanes = std::max({lanes, int(e[k].a) + 1, int(e[k].b) + 1});
     }
-    return std::min(std::max(lanes, 2) * laneWidth() + 16, 400);
+    return std::min(std::max(lanes, minLanes) * laneWidth() + 16, 400);
 }
 
 // Wide enough for a typical branch chip; only when the message still gets most of the row.
-int CommitView::refsWidth() const {
+int CommitView::refsWidthFull() const {
     const int w = std::max(140, theme::z(160));
     return viewport()->width() > 4 * w ? w : 0;
+}
+
+// The ref column and the graph get their roomy widths while every title on
+// screen fits. Once one is cut, they shrink to what the rows around need (the
+// widest label, the lanes drawn) and the titles get the rest.
+void CommitView::fitColumns() {
+    const int full = refsWidthFull();
+    m_refsWidthCache = full;
+    m_graphWidthCache = graphWidth(2);
+    if (!full || !titlesCut())
+        return;
+
+    m_graphWidthCache = graphWidth(1);
+    m_refsWidthCache = std::min(full, refsNeeded());
+}
+
+// Over the same rows as graphWidth: the view and a page either side.
+bool CommitView::titlesCut() const {
+    const int sv = verticalScrollBar()->value(), h = viewport()->height();
+    const int first = std::max(0, sv / rowHeight() - h / rowHeight()), last = std::min(m_model->count() - 1, (sv + 2 * h) / rowHeight());
+    const int avail = viewport()->width() - dateWidth() - blastWidth() - authorWidth() - 12 - m_refsWidthCache - m_graphWidthCache - 6;
+    const QFontMetrics fm(theme::uiFont(13));
+    const int gap = m_dragging ? m_model->movable()[m_dragAt] : -1; // the slot the dragged commit leaves empty
+    for (int slot = first; slot <= last; ++slot) {
+        const int row = contentAt(slot);
+        if (slot != gap && !m_model->row(row)->wip && fm.horizontalAdvance(m_model->summary(row)) > avail)
+            return true;
+    }
+
+    return false;
+}
+
+// The ref column's width for the labels on screen and a page either side, as
+// graphWidth looks: chip, "+N", and a stub of the line to the commit.
+int CommitView::refsNeeded() const {
+    const int sv = verticalScrollBar()->value(), h = viewport()->height();
+    const int first = std::max(0, sv / rowHeight() - h / rowHeight()), last = std::min(m_model->count() - 1, (sv + 2 * h) / rowHeight());
+    const int left = theme::z(10), full = refsWidthFull();
+    int need = theme::z(40);
+    for (int slot = first; slot <= last; ++slot) {
+        const auto &refs = m_model->refs(slot);
+        if (refs.isEmpty())
+            continue;
+
+        const int more = moreWidth(int(refs.size()));
+        need = std::max(need, int(std::ceil(left + chipWidth(shownRef(refs), full - 2 * left - more) + more + theme::z(14))));
+    }
+
+    return need;
 }
 
 int CommitView::authorWidth() const { return viewport()->width() > theme::z(880) ? theme::z(130) : 0; }
@@ -204,9 +253,25 @@ void CommitView::paintEvent(QPaintEvent *) {
     const int sv = verticalScrollBar()->value();
     const int first = sv / rowHeight();
     const int last = std::min(m_model->count() - 1, (sv + h) / rowHeight());
-    m_graphWidthCache = graphWidth();
+    fitColumns();
     for (int r = first; r <= last; ++r) paintRow(p, r, r * rowHeight() - sv);
     if (m_dragging) paintLifted(p);
+}
+
+// The room a chip gives its name within `maxW`; 0 when not even "ab…" fits.
+qreal CommitView::chipTextWidth(const RefGroup &g, qreal maxW) const {
+    const QFontMetricsF fm(theme::uiFont(12, g.current || g.head));
+    const int nIcons = (g.tag ? 1 : 0) + (g.local ? 1 : 0) + (g.remote ? 1 : 0) + (g.head ? 1 : 0);
+    const qreal chrome = 2 * theme::zf(10) + nIcons * theme::zf(14) + (nIcons ? theme::zf(5) : 0); // padding, icons, gap
+    const qreal textW = std::min<qreal>(std::ceil(fm.horizontalAdvance(g.name)) + 2, maxW - chrome);
+
+    return textW < fm.horizontalAdvance(QStringLiteral("ab…")) ? 0 : textW;
+}
+
+qreal CommitView::chipWidth(const RefGroup &g, qreal maxW) const {
+    const qreal textW = chipTextWidth(g, maxW);
+    const int nIcons = (g.tag ? 1 : 0) + (g.local ? 1 : 0) + (g.remote ? 1 : 0) + (g.head ? 1 : 0);
+    return textW ? textW + 2 * theme::zf(10) + nIcons * theme::zf(14) + (nIcons ? theme::zf(5) : 0) : 0;
 }
 
 // Ref chip: fully rounded, icon first. Current branch is filled with its lane
@@ -219,8 +284,8 @@ qreal CommitView::paintChip(QPainter &p, const RefGroup &g, const QColor &lane, 
     const qreal iconsW = nIcons * iconW;
     const qreal full = std::ceil(fm.horizontalAdvance(g.name)) + 2;
     const qreal gap = nIcons ? theme::zf(5) : 0;
-    const qreal textW = std::min<qreal>(full, maxW - iconsW - gap - 2 * pad);
-    if (textW < fm.horizontalAdvance(QStringLiteral("ab…"))) return 0;
+    const qreal textW = chipTextWidth(g, maxW);
+    if (!textW) return 0;
     const qreal w = pad + iconsW + gap + textW + pad;
     const QRectF r(x, cy - h / 2, w, h);
 
@@ -321,22 +386,31 @@ void CommitView::paintNode(QPainter &p, const CommitRow *r, qreal x, qreal mid) 
     }
 }
 
+// The ref the left column shows for a commit: the current branch, else HEAD,
+// a local branch, a remote one, a tag; a remote one without its "origin/".
+RefGroup CommitView::shownRef(const QList<RefGroup> &refs) {
+    const auto score = [](const RefGroup &g) { return g.current * 8 + g.head * 4 + g.local * 2 + !g.tag; };
+    RefGroup g = *std::max_element(refs.begin(), refs.end(), [&](const RefGroup &a, const RefGroup &b) { return score(a) < score(b); });
+    if (g.remote && !g.local && g.name.contains(QLatin1Char('/'))) g.name = g.name.section(QLatin1Char('/'), 1); // the cloud icon says "remote"
+    return g;
+}
+
+// The "+N" badge after the chip, for `count` refs; 0 for one.
+int CommitView::moreWidth(int count) {
+    if (count < 2)
+        return 0;
+
+    return QFontMetrics(theme::uiFont(11, true)).horizontalAdvance(QStringLiteral("+%1").arg(count - 1)) + theme::z(12);
+}
+
 // The left column: the most relevant ref as a chip, "+N" for the rest, and a
 // thin line in the lane color from the chip to its commit at lane `col`.
 void CommitView::paintRefColumn(QPainter &p, const QList<RefGroup> &refs, const QColor &lane, int col, qreal cy) {
     const int rw = refsWidth();
-    int best = 0;
-    for (int i = 0; i < refs.size(); ++i) {
-        const auto &g = refs[i];
-        const int score = g.current * 8 + g.head * 4 + g.local * 2 + !g.tag;
-        const auto &b = refs[best];
-        if (score > b.current * 8 + b.head * 4 + b.local * 2 + !b.tag) best = i;
-    }
     const QFont mf = theme::uiFont(11, true);
     const QString more = refs.size() > 1 ? QStringLiteral("+%1").arg(refs.size() - 1) : QString();
-    const int moreW = more.isEmpty() ? 0 : QFontMetrics(mf).horizontalAdvance(more) + theme::z(12);
-    RefGroup g = refs[best];
-    if (g.remote && !g.local && g.name.contains(QLatin1Char('/'))) g.name = g.name.section(QLatin1Char('/'), 1); // the cloud icon says "remote"
+    const int moreW = moreWidth(int(refs.size()));
+    const RefGroup g = shownRef(refs);
     const int left = theme::z(10);
     const qreal cw = paintChip(p, g, lane, left, cy, rw - 2 * left - moreW);
     qreal lx = left + cw;

@@ -49,10 +49,19 @@ protected:
 private:
     void relayout();
     int rowAt(int y) const;
-    int graphWidth() const;
+    int graphWidth(int minLanes) const;
     int m_graphWidthCache = 60;
+    int m_refsWidthCache = 0; // set with the graph's by fitColumns, on each paint
+    void fitColumns();
+    bool titlesCut() const; // a title on or near the screen does not fit at the roomy widths
+    int refsNeeded() const;
+    int refsWidthFull() const;
+    qreal chipTextWidth(const RefGroup &g, qreal maxW) const;
+    qreal chipWidth(const RefGroup &g, qreal maxW) const;
+    static RefGroup shownRef(const QList<RefGroup> &refs);
+    static int moreWidth(int count);
     int m_rowHAtZoom = rowHeight(); // row height before the last zoom, to keep the top row in place
-    int refsWidth() const;          // left column with branch/tag chips; 0 when narrow (chips go inline)
+    int refsWidth() const { return m_refsWidthCache; } // left column with branch/tag chips; 0 when narrow (chips go inline)
     int authorWidth() const;
     int dateWidth() const;
     int blastWidth() const; // the blast radius icon left of the date
