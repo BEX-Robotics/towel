@@ -4,7 +4,9 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QSet>
+#include <atomic>
 #include <functional>
+#include <memory>
 #include <optional>
 #include "commitmodel.h"
 #include "diffdoc.h"
@@ -134,6 +136,7 @@ signals:
     void loadingChanged();
     void errorChanged();
     void detailsChanged();
+    void heightReady(const QString &id, int height); // after detailsChanged: a whole-history walk
     void diffLoadingChanged();
     void diffChanged();
     void opChanged();
@@ -200,6 +203,7 @@ private:
     QVariantMap m_details;
     bool m_diffLoading = false;
     quint64 m_loadGen = 0, m_detailsGen = 0, m_diffGen = 0;
+    std::shared_ptr<std::atomic<quint64>> m_detailsLive = std::make_shared<std::atomic<quint64>>(0); // m_detailsGen, for workers
     bool m_checking = false;
     QVariantMap m_status;
     bool m_hasHead = true;

@@ -535,6 +535,7 @@ DetailsPanel::DetailsPanel(QWidget *parent) : QScrollArea(parent) {
     m_parentsLayout = new QHBoxLayout(m_parentsRow);
     m_parentsLayout->setContentsMargins(0, 0, 0, 0);
     m_parentsLayout->setSpacing(6);
+    m_height = label(m_parentsRow, 11, false, theme::faint);
     v->addWidget(m_parentsRow);
 
     v->addSpacing(8);
@@ -559,6 +560,16 @@ DetailsPanel::DetailsPanel(QWidget *parent) : QScrollArea(parent) {
 
     setWidget(m_content);
     setDetails({}, 0, 0);
+}
+
+void DetailsPanel::setHeight(const QString &id, int height) {
+    m_heightCached = {id, height};
+    if (id != m_id)
+        return;
+
+    m_height->setText(QStringLiteral("height %1").arg(height));
+    m_height->setToolTip(QStringLiteral("%1 commits from the root, this one included (git rev-list --count)").arg(height));
+    m_parentsRow->show(); // a root commit has no parents, only its height
 }
 
 // A long body is cut to its first lines with "Show all", so the author and the
@@ -619,14 +630,17 @@ void DetailsPanel::setDetails(const QVariantMap &d, int laneColor, int rewordSta
 
     // parents
     while (QLayoutItem *it = m_parentsLayout->takeAt(0)) {
-        delete it->widget();
+        if (it->widget() != m_height) delete it->widget();
         delete it;
     }
     const QStringList parents = d.value("parents").toStringList();
     m_parentsRow->setVisible(!parents.isEmpty());
-    auto *pl = label(m_parentsRow, 12, false, theme::faint);
-    pl->setText(parents.size() > 1 ? QStringLiteral("parents") : QStringLiteral("parent"));
-    m_parentsLayout->addWidget(pl);
+    if (!parents.isEmpty()) {
+        auto *pl = label(m_parentsRow, 12, false, theme::faint);
+        pl->setText(parents.size() > 1 ? QStringLiteral("parents") : QStringLiteral("parent"));
+        m_parentsLayout->addWidget(pl);
+    }
+
     for (const QString &pid : parents) {
         auto *b = new QPushButton(shortId(pid), m_parentsRow);
         b->setProperty("chip", true);
@@ -637,6 +651,9 @@ void DetailsPanel::setDetails(const QVariantMap &d, int laneColor, int rewordSta
         m_parentsLayout->addWidget(b);
     }
     m_parentsLayout->addStretch();
+    m_parentsLayout->addWidget(m_height);
+    m_height->clear();
+    if (m_heightCached.first == m_id) setHeight(m_id, m_heightCached.second);
 
     showFiles(d, QStringLiteral("changed"), QStringLiteral("changed"));
 }

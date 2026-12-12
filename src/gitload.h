@@ -15,6 +15,11 @@ QString displayText(const char *data, int size);
 LoadResult loadRepo(const QString &start, const std::function<GraphFilter(const QString &root)> &filterFor = {});
 QString fingerprint(const QString &root);
 QVariantMap details(const QString &root, const QString &id);
+
+// How many commits `id` and its ancestors make (git rev-list --count); 0 on
+// error, or when `stale` says the answer is no longer wanted.
+int height(const QString &root, const QString &id, const std::function<bool()> &stale);
+
 DiffData fileDiff(const QString &root, const QString &id, const QString &path, const QString &oldPath, bool full);
 DiffData blame(const QString &root, const QString &id, const QString &path); // id WIP: the working tree's file
 QString firstBodyLine(const char *body);

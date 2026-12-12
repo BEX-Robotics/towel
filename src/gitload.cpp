@@ -326,6 +326,20 @@ QVariantMap compareInfo(QVariantMap out, git_repository *r, const QString &id) {
     return out;
 }
 
+// The commit's height: how many commits it and all its ancestors make, as
+// `git rev-list --count` gives it. 0 on a broken history or when `stale`.
+int countAncestry(git_repository *repo, const git_oid &id, const std::function<bool()> &stale) {
+    GWalk walk;
+    if (git_revwalk_new(walk.out(), repo) != 0 || git_revwalk_push(walk, &id) != 0) return 0;
+    int n = 0;
+    int rc = 0;
+    for (git_oid oid; (rc = git_revwalk_next(&oid, walk)) == 0;)
+        if (++n % 4096 == 0 && stale())
+            return 0;
+
+    return rc == GIT_ITEROVER ? n : 0;
+}
+
 // How many commits HEAD has that no remote-tracking branch has, up to `cap`:
 // for a branch without an upstream, what is not pushed anywhere.
 int unpushedCount(git_repository *repo, const git_oid &head, int cap) {
@@ -722,6 +736,14 @@ LoadResult loadRepo(const QString &start, const std::function<GraphFilter(const 
     res.fingerprint = fingerprintOf(repo);
 
     return res;
+}
+
+int height(const QString &root, const QString &id, const std::function<bool()> &stale) {
+    GRepo r;
+    git_oid oid;
+    if (!openRepo(r, root) || git_oid_fromstr(&oid, id.toLatin1().constData()) != 0) return 0;
+
+    return countAncestry(r, oid, stale);
 }
 
 QVariantMap details(const QString &root, const QString &id) {

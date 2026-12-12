@@ -523,12 +523,21 @@ void Repo::watchRefFolders() {
 void Repo::loadDetails(const QString &id) {
     if (m_path.isEmpty() || id.isEmpty()) return;
     const quint64 gen = ++m_detailsGen;
+    *m_detailsLive = gen;
     const QString root = m_path;
     QtConcurrent::run([root, id] { return gitload::details(root, id); }).then(this, [this, gen](QVariantMap d) {
         if (gen != m_detailsGen) return;
         m_details = d;
         emit detailsChanged();
     });
+    if (id == QLatin1String("WIP") || id.contains(QStringLiteral("..")))
+        return;
+
+    // a walk of the whole history: it gives up once another commit is selected
+    QtConcurrent::run([root, id, gen, live = m_detailsLive] { return gitload::height(root, id, [&] { return *live != gen; }); })
+        .then(this, [this, gen, id](int height) {
+            if (gen == m_detailsGen && height > 0) emit heightReady(id, height);
+        });
 }
 
 void Repo::loadDiff(const QString &id, const QString &path, const QString &oldPath, bool full) {

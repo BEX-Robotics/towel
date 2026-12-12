@@ -129,6 +129,7 @@ class DetailsPanel : public QScrollArea {
 public:
     explicit DetailsPanel(QWidget *parent = nullptr);
     void setDetails(const QVariantMap &d, int laneColor, int rewordState);
+    void setHeight(const QString &id, int height); // counted apart: it walks the whole history
     void setOpenPath(const QString &p) { m_files->setOpenPath(p); }
 
 signals:
@@ -155,4 +156,6 @@ private:
     QHBoxLayout *m_parentsLayout;
     FileList *m_files;
     QString m_id;
+    QLabel *m_height;
+    QPair<QString, int> m_heightCached; // a height that came before its commit's details
 };

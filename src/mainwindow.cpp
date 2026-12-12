@@ -222,6 +222,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
         const int state = d.value("wip").toBool() || d.value("compare").toBool() ? 0 : m_repo->rewordState(d.value("id").toString());
         m_details->setDetails(d, r ? r->color : 0, state);
     });
+    connect(m_repo, &Repo::heightReady, m_details, &DetailsPanel::setHeight);
     connect(m_repo, &Repo::diffChanged, this, [this] { m_diff->setDoc(&m_repo->diff(), m_repo->diffLoading()); });
     connect(m_repo, &Repo::diffLoadingChanged, this, [this] { m_diff->setDoc(&m_repo->diff(), m_repo->diffLoading()); });
     connect(m_repo, &Repo::opChanged, this, &MainWindow::updateOp);
