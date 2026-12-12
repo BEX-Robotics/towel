@@ -895,24 +895,18 @@ void MainWindow::commitMenu(int row, const QPoint &pos) {
 
     if (const QList<int> rows = m_commits->selection(); rows.size() > 1) return rangeMenu(rows, pos);
 
-    // branches pointing here
-    QList<QVariantMap> here;
-    for (const QVariant &v : m_repo->branches())
-        if (v.toMap().value("id") == id) here << v.toMap();
-    for (const QVariantMap &b : here) {
-        if (b.value("current").toBool()) continue;
-        menu.addAction(QStringLiteral("Checkout %1").arg(b.value("name").toString()), this, [this, b] { checkout(b); });
+    // Most likely first: push an unpushed commit, then rewrite it, then apply it
+    // elsewhere; moving HEAD or adding refs is rarer, and copying goes last.
+    const int reword = m_repo->rewordState(id);
+    if (reword == 1 && !m_repo->upstream().isEmpty()) addPushActions(&menu, id);
+    if (reword) {
+        menu.addSeparator();
+        menu.addAction(QStringLiteral("Edit message…"), this, &MainWindow::editMessage);
+        menu.addAction(QStringLiteral("Interactive rebase from here…"), this, [this, id] { startRebase(id); });
     }
-    menu.addAction(QStringLiteral("Checkout this commit (detached)"), this, [this, id] { checkout({{"kind", "commit"}, {"id", id}}); });
+
     menu.addSeparator();
-    menu.addAction(QStringLiteral("New branch here…"), this, [this, id] { createBranch(id); });
-    menu.addAction(QStringLiteral("New tag here…"), this, [this, id] {
-        bool ok = false;
-        const QString name = QInputDialog::getText(this, QStringLiteral("New tag"), QStringLiteral("Tag name:"), QLineEdit::Normal, QString(), &ok).trimmed();
-        if (ok && !name.isEmpty()) gitThen(QStringLiteral("Create tag ") + name, {QStringLiteral("tag"), name, id});
-    });
-    menu.addSeparator();
-    const QString shortID = id.left(8);
+    const QString shortID = shortId(id);
     const bool onHead = m_repo->commits()->indexOf(id) >= 0 && id == m_repo->headID();
     if (!onHead)
         menu.addAction(QStringLiteral("Cherry-pick onto current branch"), this, [this, id, shortID] {
@@ -922,13 +916,7 @@ void MainWindow::commitMenu(int row, const QPoint &pos) {
         gitThen(QStringLiteral("Revert ") + shortID, {QStringLiteral("revert"), QStringLiteral("--no-edit"), id}, {}, {}, {}, QStringLiteral("revert"));
     });
     if (!onHead && !m_repo->branch().isEmpty()) addResetMenu(&menu, id);
-    const int reword = m_repo->rewordState(id);
-    if (reword == 1 && !m_repo->upstream().isEmpty()) addPushActions(&menu, id);
-    if (reword) {
-        menu.addSeparator();
-        menu.addAction(QStringLiteral("Interactive rebase from here…"), this, [this, id] { startRebase(id); });
-        menu.addAction(QStringLiteral("Edit message…"), this, &MainWindow::editMessage);
-    }
+    addRefActions(&menu, id);
     menu.addSeparator();
     menu.addAction(QStringLiteral("Copy short SHA"), this, [this, id] { m_repo->copy(shortId(id)); });
     menu.addAction(QStringLiteral("Copy full SHA"), this, [this, id] { m_repo->copy(id); });
@@ -958,6 +946,27 @@ void MainWindow::addPushActions(QMenu *menu, const QString &id) {
     menu->addSeparator();
     menu->addAction(QStringLiteral("Push up to here"), this, [this, id] { m_repo->pushPart(id, false); });
     menu->addAction(QStringLiteral("Push only this commit"), this, [this, id] { m_repo->pushPart(id, true); });
+}
+
+// Checkout of the branches pointing at `id` or of `id` itself, and new refs on it.
+void MainWindow::addRefActions(QMenu *menu, const QString &id) {
+    menu->addSeparator();
+    for (const QVariant &v : m_repo->branches()) {
+        const QVariantMap b = v.toMap();
+        if (b.value("id") != id || b.value("current").toBool())
+            continue;
+
+        menu->addAction(QStringLiteral("Checkout %1").arg(b.value("name").toString()), this, [this, b] { checkout(b); });
+    }
+
+    menu->addAction(QStringLiteral("Checkout this commit (detached)"), this, [this, id] { checkout({{"kind", "commit"}, {"id", id}}); });
+    menu->addAction(QStringLiteral("New branch here…"), this, [this, id] { createBranch(id); });
+    menu->addAction(QStringLiteral("New tag here…"), this, [this, id] {
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, QStringLiteral("New tag"), QStringLiteral("Tag name:"), QLineEdit::Normal, QString(), &ok).trimmed();
+        if (ok && !name.isEmpty())
+            gitThen(QStringLiteral("Create tag ") + name, {QStringLiteral("tag"), name, id});
+    });
 }
 
 void MainWindow::updateSidebar() {
