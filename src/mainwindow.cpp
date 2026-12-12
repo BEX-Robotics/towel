@@ -227,6 +227,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
     connect(m_repo, &Repo::diffLoadingChanged, this, [this] { m_diff->setDoc(&m_repo->diff(), m_repo->diffLoading()); });
     connect(m_repo, &Repo::opChanged, this, &MainWindow::updateOp);
     connect(m_commits, &CommitView::menuRequested, this, &MainWindow::commitMenu);
+    connect(m_commits, &CommitView::pushRequested, this, [this](int row) { m_repo->pushPart(m_repo->commits()->idAt(row), false); });
     connect(m_commitPanel, &CommitPanel::stashRequested, this, &MainWindow::stashChanges);
     connect(m_commitPanel, &CommitPanel::resolveConflict, this, [this](const QString &path) {
         closeDiff();
@@ -560,8 +561,20 @@ void MainWindow::updateBranchChip() {
     m_push->setToolTip(m_repo->upstream().isEmpty() ? QStringLiteral("git push (sets upstream)") : QStringLiteral("git push → ") + m_repo->upstream());
 }
 
+// The graph's hover push button pushes to the branch's upstream; it needs to
+// know where that is now.
+void MainWindow::updatePushTarget() {
+    QString id;
+    for (const QVariant &v : m_repo->branches())
+        if (const QVariantMap b = v.toMap(); b.value("kind") == QLatin1String("remote") && b.value("name") == m_repo->upstream())
+            id = b.value("id").toString();
+
+    m_commits->setPushTarget(m_repo->upstream(), id, m_repo->ahead());
+}
+
 void MainWindow::onLoaded() {
     setWindowTitle(m_repo->name() + QStringLiteral(" — Towel"));
+    updatePushTarget();
     m_tabs->showRepo(m_repo->path(), m_repo->name());
     {
         QSettings st;
@@ -1476,6 +1489,8 @@ void MainWindow::demoStep(const QString &step) {
         startRebase(arg); // then key: steps go to the list
     else if (step.startsWith(QLatin1String("drag"))) // drag:from:to rows of the graph, draghold: without letting go
         m_commits->demoDrag(arg.section(QLatin1Char(':'), 0, 0).toInt(), arg.section(QLatin1Char(':'), 1, 1).toInt(), step.startsWith(QLatin1String("drag:")));
+    else if (step.startsWith(QLatin1String("hover"))) // hover:n rests the mouse on graph row n, hoverpush:n on its push button
+        m_commits->demoHover(arg.toInt(), step.startsWith(QLatin1String("hoverpush:")));
     else if (step.startsWith(QLatin1String("shift:"))) // shift:n extends the graph selection to row n, as Shift+click
         m_commits->extendTo(arg.toInt());
     else if (step == QLatin1String("squash")) // the selected commits, as the menu's Squash

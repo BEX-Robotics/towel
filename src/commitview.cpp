@@ -5,8 +5,10 @@
 #include "theme.h"
 
 #include <QApplication>
+#include <QCursor>
 #include <QDateTime>
 #include <QKeyEvent>
+#include <QLinearGradient>
 #include <QLocale>
 #include <QPainter>
 #include <QPainterPath>
@@ -210,7 +212,16 @@ void CommitView::resizeEvent(QResizeEvent *e) {
     relayout();
 }
 
-void CommitView::scrollContentsBy(int, int) { viewport()->update(); }
+// The rows move under a resting mouse without a mouse move: hover what it is on now.
+void CommitView::scrollContentsBy(int, int) {
+    if (m_hover >= 0) {
+        const QPoint at = viewport()->mapFromGlobal(QCursor::pos());
+        m_hover = viewport()->rect().contains(at) ? rowAt(at.y()) : -1;
+        m_hoverPush = false;
+        m_hoverPush = pushButtonRect(m_hover).contains(at);
+    }
+    viewport()->update();
+}
 
 int CommitView::rowAt(int y) const {
     const int r = (y + verticalScrollBar()->value()) / rowHeight();
@@ -277,6 +288,7 @@ void CommitView::paintEvent(QPaintEvent *) {
     fitColumns();
     for (int r = first; r <= last; ++r) paintRow(p, r, r * rowHeight() - sv);
     if (m_dragging) paintLifted(p);
+    if (m_hoverPush) paintPushPreview(p);
 }
 
 // The room a chip gives its name within `maxW`; 0 when not even "ab…" fits.
@@ -519,6 +531,8 @@ void CommitView::paintRow(QPainter &p, int slot, int y) {
 
     paintColumns(p, row, y);
     p.restore();
+    if (slot == m_hover && pushCount(slot))
+        paintPushButton(p, slot, y, cur || row == m_compare || selected(slot) ? theme::selection : theme::hover);
 }
 
 // The commit's title, its body dim after it while there is room, or for the
@@ -759,6 +773,17 @@ void CommitView::applyOrder() {
     emit reorderRequested(base, ids, m_model->idAt(chain.front()));
 }
 
+void CommitView::demoHover(int row, bool onPush) {
+    const int y = row * rowHeight() - verticalScrollBar()->value() + rowHeight() / 2;
+    const auto move = [this](QPoint at) {
+        QMouseEvent e(QEvent::MouseMove, at, viewport()->mapToGlobal(at), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(viewport(), &e);
+    };
+    move(QPoint(viewport()->width() / 3, y));
+    if (onPush)
+        move(pushButtonRect(row).center());
+}
+
 void CommitView::demoDrag(int fromRow, int toRow, bool release) {
     setCurrent(fromRow);
     auto at = [this](int slot) { return QPointF(viewport()->width() / 2.0, slot * rowHeight() - verticalScrollBar()->value() + rowHeight() / 2.0); };
@@ -778,6 +803,14 @@ void CommitView::mousePressEvent(QMouseEvent *e) {
     if (e->button() != Qt::LeftButton) return;
     const int slot = rowAt(int(e->position().y()));
     if (slot < 0) return;
+    if (pushButtonRect(slot).contains(e->position().toPoint())) {
+        m_hoverPush = false;
+        viewport()->update();
+        emit pushRequested(contentAt(slot));
+
+        return;
+    }
+
     const int r = contentAt(slot);
     if (e->modifiers() & Qt::ControlModifier) {
         if (m_anchor >= 0) { // a comparison is of two commits, not of a range
@@ -799,6 +832,102 @@ void CommitView::mousePressEvent(QMouseEvent *e) {
 void CommitView::mouseReleaseEvent(QMouseEvent *e) {
     m_pressSlot = -1;
     if (m_dragging && e->button() == Qt::LeftButton) endDrag(true);
+}
+
+void CommitView::setPushTarget(const QString &remote, const QString &remoteID, int ahead) {
+    m_pushRemote = remote;
+    m_pushRemoteID = remoteID;
+    m_pushAhead = ahead;
+    viewport()->update();
+}
+
+int CommitView::pushCount(int slot) const {
+    const int i = slot < 0 || m_pushRemote.isEmpty() || m_applying || m_dragging || !m_order.empty() ? -1 : chainIndex(slot);
+    return i < 0 ? 0 : std::max(0, m_pushAhead - i);
+}
+
+// At the right end of the title, before the author: a cloud, and while the
+// mouse is on it "Push N" too.
+QRect CommitView::pushButtonRect(int slot) const {
+    const int n = pushCount(slot);
+    if (!n)
+        return {};
+
+    const int rh = rowHeight(), h = rh - theme::z(8);
+    const int right = viewport()->width() - dateWidth() - blastWidth() - authorWidth() - 12;
+    int w = h + theme::z(10);
+    if (m_hoverPush && slot == m_hover)
+        w += QFontMetrics(theme::uiFont(11, true)).horizontalAdvance(QStringLiteral("Push %1").arg(n)) + theme::z(6);
+    return QRect(right - w, slot * rh - verticalScrollBar()->value() + (rh - h) / 2, w, h);
+}
+
+// The title fades out under the button. While the mouse is on it, a ghost of
+// the upstream's label shows where the push will put it.
+void CommitView::paintPushButton(QPainter &p, int slot, int y, const QColor &rowBg) {
+    const QRect b = pushButtonRect(slot);
+    const int rh = rowHeight();
+    RefGroup ghost;
+    ghost.name = m_pushRemote;
+    ghost.remote = true;
+    ghost = shownRef({ghost}); // drawn as the graph draws remote labels
+    const qreal ghostW = m_hoverPush ? chipWidth(ghost, theme::z(220)) : 0;
+    const int covered = b.left() - int(ghostW) - (ghostW ? theme::z(6) : 0) - theme::z(4);
+    const int fadeW = theme::z(28);
+    QColor clear = rowBg;
+    clear.setAlpha(0);
+    QLinearGradient fade(covered - fadeW, 0, covered, 0);
+    fade.setColorAt(0, clear);
+    fade.setColorAt(1, rowBg);
+    p.fillRect(QRect(covered - fadeW, y, fadeW, rh), fade);
+    p.fillRect(QRect(covered, y, b.right() - covered + 1, rh), rowBg);
+
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing);
+    if (ghostW) {
+        p.setOpacity(0.6);
+        paintChip(p, ghost, theme::accent, covered + theme::z(4), y + rh / 2.0, theme::z(220));
+        p.setOpacity(1);
+    }
+    p.setPen(Qt::NoPen);
+    p.setBrush(m_hoverPush ? withAlpha(theme::accent, 0.25) : theme::field);
+    p.drawRoundedRect(QRectF(b), b.height() / 2.0, b.height() / 2.0);
+    const qreal is = theme::zf(14);
+    const QColor fg = m_hoverPush ? theme::accent.lighter(130) : theme::dim;
+    theme::paintIcon(&p, theme::Icon::Cloud, QRectF(b.left() + theme::zf(7), b.center().y() - is / 2 + 0.5, is, is), fg);
+    if (m_hoverPush) {
+        p.setFont(theme::uiFont(11, true));
+        p.setPen(fg);
+        p.drawText(QRectF(b.left() + theme::zf(7) + is + theme::zf(5), b.top(), b.width(), b.height()), Qt::AlignVCenter,
+            QStringLiteral("Push %1").arg(pushCount(slot)));
+    }
+    p.restore();
+}
+
+// What the hovered push button sends: its commits tinted, and a bracket down
+// the left edge from this commit to the last of them, or on to the upstream
+// when that sits right below.
+void CommitView::paintPushPreview(QPainter &p) {
+    const int n = pushCount(m_hover);
+    if (!n)
+        return;
+
+    const auto &chain = m_model->movable();
+    const int from = chainIndex(m_hover), to = std::min(int(chain.size()), from + n); // chain[from, to) go out
+    const int rh = rowHeight(), sv = verticalScrollBar()->value();
+    for (int i = from; i < to; ++i)
+        p.fillRect(QRect(0, chain[i] * rh - sv, viewport()->width(), rh), withAlpha(theme::accent, 0.07));
+
+    const int upstream = m_model->indexOf(m_pushRemoteID);
+    const bool upstreamBelow = to == int(chain.size()) && upstream >= 0 && m_model->movableBase() == m_pushRemoteID;
+    const int end = upstreamBelow ? upstream : chain[to - 1];
+    const qreal x = theme::zf(5), top = m_hover * rh - sv + rh / 2.0, bottom = end * rh - sv + rh / 2.0, tick = theme::zf(4);
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(theme::accent, theme::zf(2), Qt::SolidLine, Qt::RoundCap));
+    p.drawLine(QPointF(x, top), QPointF(x, bottom));
+    p.drawLine(QPointF(x, top), QPointF(x + tick, top));
+    p.drawLine(QPointF(x, bottom), QPointF(x + tick, bottom));
+    p.restore();
 }
 
 // Esc is a window shortcut too (it closes the diff); during a drag it is the
@@ -830,15 +959,18 @@ void CommitView::mouseMoveEvent(QMouseEvent *e) {
         return dragTo(y);
     }
     const int r = rowAt(y);
-    viewport()->setCursor(canDrag && r >= 0 && chainIndex(r) >= 0 ? Qt::OpenHandCursor : Qt::ArrowCursor);
-    if (r != m_hover) {
+    const bool onPush = pushButtonRect(r).contains(e->position().toPoint());
+    viewport()->setCursor(onPush ? Qt::PointingHandCursor : canDrag && r >= 0 && chainIndex(r) >= 0 ? Qt::OpenHandCursor : Qt::ArrowCursor);
+    if (r != m_hover || onPush != m_hoverPush) {
         m_hover = r;
+        m_hoverPush = onPush;
         viewport()->update();
     }
 }
 
 void CommitView::leaveEvent(QEvent *) {
     m_hover = -1;
+    m_hoverPush = false;
     viewport()->update();
 }
 
@@ -873,7 +1005,9 @@ bool CommitView::viewportEvent(QEvent *e) {
         const int slot = rowAt(he->pos().y()), r = contentAt(slot); // labels by slot, the rest by commit
         const CommitRow *row = m_model->row(r);
         QString tip;
-        if (row && !row->wip) {
+        if (const int n = pushButtonRect(slot).contains(he->pos()) ? pushCount(slot) : 0)
+            tip = QStringLiteral("Push %1 to %2, up to this one").arg(n == 1 ? QStringLiteral("this commit") : QStringLiteral("%1 commits").arg(n), m_pushRemote);
+        else if (row && !row->wip) {
             const int x = he->pos().x();
             const QRect blast = blastRect(0);
             const int lines = blast.width() && x >= blast.left() && x <= blast.right() ? m_model->blast(r) : -1;

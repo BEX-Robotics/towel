@@ -23,11 +23,18 @@ public:
     bool canMove(int delta) const; // the selected commit can go one place up (-1) or down (1) among the unpushed ones
     void moveCurrent(int delta);   // Ctrl+Shift+Up/Down
     void demoDrag(int fromRow, int toRow, bool release); // dev aid: drag a row onto another, as a mouse would
+    void demoHover(int row, bool onPush);                // dev aid: the mouse resting on a row, or on its push button
+
+    // Unpushed commits get a push button while hovered: `remote` is the branch's
+    // upstream ("origin/main"; empty: none), at commit `remoteID`, `ahead`
+    // commits below HEAD.
+    void setPushTarget(const QString &remote, const QString &remoteID, int ahead);
 
 signals:
     void currentChanged(int row);
     void menuRequested(int row, const QPoint &globalPos);
     void compareRequested(int row); // Ctrl+click; -1 when a plain click ends the comparison
+    void pushRequested(int row);    // the hover button: push the branch up to this commit
 
     // A commit dropped in a new place: rebase onto `base` (empty: the root) with `ids`, newest
     // first, provided the branch still ends at `tip`
@@ -111,6 +118,15 @@ private:
     int m_anchor = -1;       // where a Shift-selection started; -1: none
     bool m_extending = false; // setCurrent keeps the selection
     int m_hover = -1;
+
+    // the hover push button
+    int pushCount(int slot) const; // commits a push up to the one in `slot` sends; 0: no button there
+    QRect pushButtonRect(int slot) const;
+    void paintPushButton(QPainter &p, int slot, int y, const QColor &rowBg);
+    void paintPushPreview(QPainter &p);
+    QString m_pushRemote, m_pushRemoteID;
+    int m_pushAhead = 0;
+    bool m_hoverPush = false; // the mouse is on the button of the hovered row
     int m_compare = -1;
     // row = one line of message text plus padding that grows slower than the text
     static int rowHeight() { return theme::lineHeight(13) + theme::zp(8); }
