@@ -82,8 +82,8 @@ CommitView::CommitView(CommitModel *model, QWidget *parent) : QAbstractScrollAre
     connect(m_model, &CommitModel::reset, this, [this] {
         m_compare = -1; // rows moved; MainWindow sets it again
         m_anchor = -1;
-        if ((m_dragging || m_pressSlot >= 0) && chainIDs() == m_pressChainIDs) {
-            carryDrag();
+        if (const int added = m_dragging || m_pressSlot >= 0 ? chainAddedOnTop() : -1; added >= 0) {
+            carryDrag(added);
             return;
         }
 
@@ -672,31 +672,48 @@ QStringList CommitView::chainIDs() const {
     return ids;
 }
 
-// A reload that kept the unpushed commits as they were (a file saved, which
-// adds or drops the uncommitted-changes row; a fetch) renumbers the rows but
-// moves nothing: the press or the drag goes on, on the new row numbers.
-void CommitView::carryDrag() {
+// How many commits the movable chain gained on top since the press, with the
+// ones below it untouched (another program committed); -1 when it changed
+// otherwise (an amend, a rebase: the commits being moved are gone).
+int CommitView::chainAddedOnTop() const {
+    const QStringList now = chainIDs();
+    const qsizetype added = now.size() - m_pressChainIDs.size();
+    return added >= 0 && now.mid(added) == m_pressChainIDs ? int(added) : -1;
+}
+
+// A reload that kept the unpushed commits (a file saved, which adds or drops
+// the uncommitted-changes row; a fetch; a new commit on top) renumbers the
+// rows but moves nothing: the press or the drag goes on, on the new row
+// numbers, with any new commits on top left where they are.
+void CommitView::carryDrag(int added) {
     const auto &now = m_model->movable();
-    const auto renumber = [this, &now](int row) {
+    const auto renumber = [this, &now, added](int row) {
         const auto it = std::find(m_pressChain.begin(), m_pressChain.end(), row);
-        return it == m_pressChain.end() ? -1 : now[it - m_pressChain.begin()];
+        return it == m_pressChain.end() ? -1 : now[it - m_pressChain.begin() + added];
     };
-    for (int &row : m_order)
-        row = renumber(row);
-    for (int &row : m_beforeDrag)
-        row = renumber(row);
+    for (std::vector<int> *order : {&m_order, &m_beforeDrag}) {
+        if (order->empty())
+            continue;
+
+        for (int &row : *order)
+            row = renumber(row);
+        order->insert(order->begin(), now.begin(), now.begin() + added);
+    }
+    if (m_dragging)
+        m_dragAt += added;
     m_pressSlot = renumber(m_pressSlot);
     relayout();
 
     // keep the commits under the mouse where they were: scroll by as much as
     // they moved, and what the scroll could not take up shifts the press
-    const int shift = now.empty() ? 0 : (now.front() - m_pressChain.front()) * rowHeight();
+    const int shift = m_pressChain.empty() ? 0 : (now[added] - m_pressChain.front()) * rowHeight();
     const int before = verticalScrollBar()->value();
     verticalScrollBar()->setValue(before + shift);
     const int rest = shift - (verticalScrollBar()->value() - before);
     m_pressY += rest;
     m_grab -= rest; // the lifted commit follows its slot
     m_pressChain = now;
+    m_pressChainIDs = chainIDs();
     viewport()->update();
 }
 

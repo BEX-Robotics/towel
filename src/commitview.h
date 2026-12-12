@@ -97,7 +97,8 @@ private:
     bool reordered() const;
     int deepestChanged() const; // the lowest slot whose commit moved; -1 for none
     QStringList chainIDs() const; // the movable commits, newest first
-    void carryDrag();
+    int chainAddedOnTop() const;
+    void carryDrag(int added);
     void startDrag();
     void dragTo(int y);
     void endDrag(bool keep); // keep: the order it reached, else the one before it
