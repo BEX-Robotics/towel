@@ -1319,6 +1319,27 @@ void MainWindow::searchNext(bool back) {
     m_hitLabel->setText(QStringLiteral("%1 / %2").arg(m_hitPos + 1).arg(hits.size()));
 }
 
+// The edit-message dialog's title, the commit's id, and for a pushed commit
+// the warning that saving means a force push.
+void MainWindow::addRewordHeader(QDialog *dlg, QVBoxLayout *v, const QString &id, bool pushed) {
+    auto *t = label(dlg, 16, true, theme::text);
+    t->setText(QStringLiteral("Edit commit message"));
+    v->addWidget(t);
+    auto *sha = label(dlg, 12, false, theme::faint);
+    sha->setFont(theme::monoFont(12));
+    sha->setText(shortId(id));
+    v->addWidget(sha);
+    if (!pushed)
+        return;
+
+    auto *warn = label(dlg, 12, false, theme::yellow);
+    warn->setWordWrap(true);
+    warn->setStyleSheet(QStringLiteral("background:#3a3220; border-radius:5px; padding:8px;"));
+    warn->setText(QStringLiteral("This commit is already on a remote. Saving rewrites history, so the next push must be a force push. "
+                                 "Towel will offer --force-with-lease, which refuses to overwrite commits you haven't seen."));
+    v->addWidget(warn);
+}
+
 void MainWindow::editMessage() {
     const QVariantMap d = m_repo->details();
     const QString id = d.value("id").toString();
@@ -1331,21 +1352,7 @@ void MainWindow::editMessage() {
     auto *v = new QVBoxLayout(&dlg);
     v->setContentsMargins(18, 18, 18, 18);
     v->setSpacing(10);
-    auto *t = label(&dlg, 16, true, theme::text);
-    t->setText(QStringLiteral("Edit commit message"));
-    v->addWidget(t);
-    auto *sha = label(&dlg, 12, false, theme::faint);
-    sha->setFont(theme::monoFont(12));
-    sha->setText(id.left(10));
-    v->addWidget(sha);
-    if (state == 2) {
-        auto *warn = label(&dlg, 12, false, theme::yellow);
-        warn->setWordWrap(true);
-        warn->setStyleSheet(QStringLiteral("background:#3a3220; border-radius:5px; padding:8px;"));
-        warn->setText(QStringLiteral("This commit is already on a remote. Saving rewrites history, so the next push must be a force push. "
-                                     "Towel will offer --force-with-lease, which refuses to overwrite commits you haven't seen."));
-        v->addWidget(warn);
-    }
+    addRewordHeader(&dlg, v, id, state == 2);
     auto *edit = new QPlainTextEdit(&dlg);
     edit->setFont(theme::monoFont(13));
     edit->setPlainText(d.value("message").toString().trimmed());
@@ -1364,6 +1371,17 @@ void MainWindow::editMessage() {
     auto *save = button(QStringLiteral("Save"), QString(), &dlg);
     save->setProperty("primary", true);
     row->addWidget(cancel);
+    bool push = false;
+    const int below = nextToPush(id); // the commit is HEAD~below, also after the reword
+    if (below >= 0) {
+        auto *savePush = button(QStringLiteral("Save and push"), QString(), &dlg);
+        savePush->setToolTip(QStringLiteral("Save, then push this commit to %1").arg(m_repo->upstream()));
+        row->addWidget(savePush);
+        connect(savePush, &QPushButton::clicked, &dlg, [&] {
+            push = true;
+            save->click();
+        });
+    }
     row->addWidget(save);
     v->addLayout(row);
     connect(cancel, &QPushButton::clicked, &dlg, &QDialog::reject);
@@ -1372,7 +1390,25 @@ void MainWindow::editMessage() {
     });
     connect(new QShortcut(QKeySequence(QStringLiteral("Ctrl+Return")), &dlg), &QShortcut::activated, save, &QPushButton::click);
     edit->setFocus();
-    if (dlg.exec() == QDialog::Accepted) m_repo->reword(id, edit->toPlainText());
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+
+    const QString pushRev = push ? QStringLiteral("HEAD~%1").arg(below) : QString();
+    m_repo->reword(id, edit->toPlainText(), [this, pushRev](bool ok) {
+        if (ok && !pushRev.isEmpty()) m_repo->pushPart(pushRev, false);
+    });
+}
+
+// How many commits sit above `id` when it is the next commit a push sends (the
+// oldest one the upstream lacks); -1 when it is not.
+int MainWindow::nextToPush(const QString &id) const {
+    const CommitModel *model = m_repo->commits();
+    const auto &chain = model->movable();
+    const int ahead = m_repo->ahead();
+    if (m_repo->upstream().isEmpty() || ahead < 1 || ahead > int(chain.size()) || model->idAt(chain[ahead - 1]) != id)
+        return -1;
+
+    return ahead - 1;
 }
 
 // Dev aid: letters as plain keys, '<' and '>' as Alt+Up / Alt+Down, into the

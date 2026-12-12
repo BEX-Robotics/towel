@@ -16,7 +16,9 @@ class QLabel;
 class QMenu;
 class QLineEdit;
 class QPushButton;
+class QDialog;
 class QPlainTextEdit;
+class QVBoxLayout;
 class QSplitter;
 class QStackedWidget;
 class Cloner;
@@ -70,6 +72,8 @@ private:
     void addRefActions(QMenu *menu, const QString &id);
     void addMoveActions(QMenu *menu);
     void updatePushTarget();
+    int nextToPush(const QString &id) const;
+    void addRewordHeader(QDialog *dlg, QVBoxLayout *v, const QString &id, bool pushed);
     void autoFetch(QPushButton *fetch);
     void askBeforePull();
     void recentMenu();

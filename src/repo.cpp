@@ -751,7 +751,7 @@ int Repo::rewordState(const QString &id) {
     return out.trimmed().isEmpty() ? 1 : 2;
 }
 
-void Repo::reword(const QString &id, const QString &message) {
+void Repo::reword(const QString &id, const QString &message, const std::function<void(bool)> &done) {
     if (m_opRunning || m_path.isEmpty()) return;
     const QString root = m_path;
     QString msg = message.trimmed();
@@ -803,10 +803,11 @@ void Repo::reword(const QString &id, const QString &message) {
             return {false, QStringLiteral("Could not replay the later commits, nothing was changed.\n") + out};
         }
         return {true, QStringLiteral("Message updated; later commits replayed.")};
-    }).then(this, [this](QPair<bool, QString> res) {
+    }).then(this, [this, done](QPair<bool, QString> res) {
         setOp(false, QStringLiteral("Edit commit message"), res.second, !res.first);
         journalEnd(res.first);
         emit opFinished(res.first);
+        if (done) done(res.first);
         refresh();
     });
 }

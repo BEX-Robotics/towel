@@ -107,7 +107,7 @@ public:
 
     // 0 = not rewordable, 1 = rewordable (local only), 2 = rewordable but already pushed
     int rewordState(const QString &id);
-    void reword(const QString &id, const QString &message);
+    void reword(const QString &id, const QString &message, const std::function<void(bool)> &done = {});
 
     // commit panel
     QVariantMap status() const { return m_status; }
