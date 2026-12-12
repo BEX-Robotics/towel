@@ -51,8 +51,9 @@ protected:
 
         setFormat(0, int(line.size()), bold);
         if (prev == before && line.size() > titleMax) {
-            QTextCharFormat over = bold;
-            over.setForeground(theme::faint);
+            QTextCharFormat over = bold; // marked like a spelling mistake: still readable, not greyed out
+            over.setUnderlineStyle(QTextCharFormat::WaveUnderline);
+            over.setUnderlineColor(theme::yellow);
             setFormat(titleMax, int(line.size()) - titleMax, over);
         }
     }
