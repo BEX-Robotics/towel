@@ -29,7 +29,7 @@ QString relativeTime(qint64 t) {
     const QString time = at.time().toString(QStringLiteral("HH:mm"));
     const qint64 days = at.date().daysTo(QDate::currentDate());
     if (days == 0) return time;
-    if (days == 1) return QStringLiteral("yesterday ") + time;
+    if (days == 1) return QStringLiteral("yday ") + time;
     if (days < 7) return locale.toString(at.date(), QStringLiteral("ddd ")) + time;
     return locale.toString(at.date(), at.date().year() == QDate::currentDate().year() ? QStringLiteral("d MMM") : QStringLiteral("d MMM yyyy"));
 }
@@ -175,7 +175,28 @@ int CommitView::refsNeeded() const {
 }
 
 int CommitView::authorWidth() const { return viewport()->width() > theme::z(880) ? theme::z(130) : 0; }
-int CommitView::dateWidth() const { return viewport()->width() > 700 ? theme::z(116) : 0; }
+
+// As wide as the longest date relativeTime can give, in this locale and zoom.
+int CommitView::dateWidth() const {
+    if (viewport()->width() <= 700)
+        return 0;
+
+    static int zoomCached = -1, widthCached = 0;
+    if (zoomCached != theme::z(100)) {
+        const QFontMetrics fm(theme::uiFont(12));
+        const QLocale locale;
+        int w = std::max(fm.horizontalAdvance(QStringLiteral("88 min ago")), fm.horizontalAdvance(QStringLiteral("yday 88:88")));
+        for (int i = 1; i <= 7; ++i)
+            w = std::max(w, fm.horizontalAdvance(locale.dayName(i, QLocale::ShortFormat) + QStringLiteral(" 88:88")));
+        for (int i = 1; i <= 12; ++i)
+            w = std::max(w, fm.horizontalAdvance(QStringLiteral("28 ") + locale.monthName(i, QLocale::ShortFormat) + QStringLiteral(" 8888")));
+        zoomCached = theme::z(100);
+        widthCached = w + theme::z(14); // the 4 + 10 the date is drawn inside
+    }
+
+    return widthCached;
+}
+
 int CommitView::blastWidth() const { return dateWidth() ? theme::z(24) : 0; }
 
 void CommitView::relayout() {
