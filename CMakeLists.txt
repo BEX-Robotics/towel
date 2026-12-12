@@ -60,6 +60,7 @@ qt_add_executable(towel WIN32 MACOSX_BUNDLE
   src/repotabs.h src/repotabs.cpp
   src/conflictview.h src/conflictview.cpp
   src/palette.h src/palette.cpp
+  src/msgstyle.h src/msgstyle.cpp
 )
 target_include_directories(towel PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(towel PRIVATE

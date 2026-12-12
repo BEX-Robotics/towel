@@ -5,6 +5,7 @@
 #include "conflictview.h"
 #include "diffview.h"
 #include "gitload.h"
+#include "msgstyle.h"
 #include "palette.h"
 #include "panels.h"
 #include "rebaseview.h"
@@ -1315,8 +1316,12 @@ void MainWindow::editMessage() {
     edit->setPlainText(d.value("message").toString().trimmed());
     v->addWidget(edit, 1);
     auto *row = new QHBoxLayout;
+    auto *title = label(&dlg, 11, false, theme::faint);
+    msgstyle::attach(edit, title);
     auto *hint = label(&dlg, 11, false, theme::faint);
     hint->setText(QStringLiteral("Ctrl+Enter to save"));
+    row->addWidget(title);
+    row->addSpacing(theme::z(16));
     row->addWidget(hint);
     row->addStretch();
     auto *cancel = button(QStringLiteral("Cancel"), QString(), &dlg);

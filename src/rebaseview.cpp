@@ -1,6 +1,7 @@
 #include "rebaseview.h"
 #include "avatars.h"
 #include "data.h"
+#include "msgstyle.h"
 #include "theme.h"
 
 #include <QHBoxLayout>
@@ -307,6 +308,7 @@ RebaseView::RebaseView(QWidget *parent) : QWidget(parent) {
     m_msg->setFont(theme::uiFont(13));
     m_msg->setFixedHeight(theme::z(120));
     m_msg->setTabChangesFocus(true);
+    msgstyle::attach(m_msg);
     bl->addWidget(m_summary);
     bl->addWidget(m_msgHint);
     bl->addWidget(m_msg);
