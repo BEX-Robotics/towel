@@ -19,6 +19,11 @@
 #include <QTimer>
 #include <QUrl>
 #include <QtConcurrent/QtConcurrentRun>
+
+#ifdef Q_OS_UNIX
+#include <signal.h>
+#include <unistd.h>
+#endif
 #ifdef __GLIBC__
 #include <malloc.h>
 #include <utility>
@@ -52,12 +57,36 @@ QProcessEnvironment gitEnv() {
     return env;
 }
 
-// Synchronous git call, for worker threads.
-int gitSync(const QString &root, const QStringList &args, QString *out, const QByteArray &input = {}, const QProcessEnvironment &env = gitEnv()) {
+// Stops git and what it started (ssh, a credential helper): git exits on
+// SIGTERM after removing its lock files, its children would outlive it.
+void stopGitTree(QProcess &p) {
+#ifdef Q_OS_UNIX
+    const pid_t group = pid_t(p.processId());
+    if (group <= 0) // gone already; kill(0) would signal Towel's own group
+        return;
+
+    ::kill(-group, SIGTERM);
+    if (!p.waitForFinished(3000))
+        ::kill(-group, SIGKILL);
+#else
+    p.kill(); // TODO: a job object, to take ssh down with it on Windows
+#endif
+    p.waitForFinished(3000);
+}
+
+// Synchronous git call, for worker threads. With `timeout_ms`, git and what it
+// started are stopped when it runs longer (a network that went away mid-fetch
+// leaves ssh waiting forever).
+int gitSync(const QString &root, const QStringList &args, QString *out, const QByteArray &input = {}, const QProcessEnvironment &env = gitEnv(),
+    int timeout_ms = -1) {
     QProcess p;
     p.setWorkingDirectory(root);
     p.setProcessEnvironment(env);
     p.setProcessChannelMode(QProcess::MergedChannels);
+#ifdef Q_OS_UNIX
+    if (timeout_ms >= 0)
+        p.setChildProcessModifier([] { ::setpgid(0, 0); }); // its own process group, to stop it whole
+#endif
     p.start(QStringLiteral("git"), args);
     if (!p.waitForStarted(5000)) {
         if (out) *out = QStringLiteral("could not start git");
@@ -65,7 +94,14 @@ int gitSync(const QString &root, const QStringList &args, QString *out, const QB
     }
     if (!input.isEmpty()) p.write(input);
     p.closeWriteChannel();
-    p.waitForFinished(-1);
+
+    // false also on an error, with or without a timeout: only a running git is stopped
+    if (!p.waitForFinished(timeout_ms) && timeout_ms >= 0 && p.state() != QProcess::NotRunning) {
+        stopGitTree(p);
+        if (out) *out = QStringLiteral("git took longer than %1 s and was stopped").arg(timeout_ms / 1000);
+        return -1;
+    }
+
     if (out) *out = QString::fromUtf8(p.readAll()).trimmed();
     return p.exitStatus() == QProcess::NormalExit ? p.exitCode() : -1;
 }
@@ -599,6 +635,9 @@ void Repo::pull() {
 // no askpass; credential helpers are told not to prompt). A git command started meanwhile waits
 // for it (runGit), so the two never fight over ref locks.
 void Repo::fetchQuietly() {
+    // a user's push or pull waits for this fetch, so a hung one must not last
+    constexpr int backgroundFetchTimeout_ms = 120000;
+
     if (m_opRunning || m_bgFetching || m_path.isEmpty()) return;
     m_bgFetching = true;
     const QString root = m_path;
@@ -606,7 +645,8 @@ void Repo::fetchQuietly() {
         QProcessEnvironment env = gitEnv();
         env.insert(QStringLiteral("SSH_ASKPASS_REQUIRE"), QStringLiteral("never"));
         env.insert(QStringLiteral("GCM_INTERACTIVE"), QStringLiteral("never"));
-        gitSync(root, {QStringLiteral("-c"), QStringLiteral("credential.interactive=never"), QStringLiteral("fetch"), QStringLiteral("--all"), QStringLiteral("--prune"), QStringLiteral("--quiet")}, nullptr, {}, env);
+        gitSync(root, {QStringLiteral("-c"), QStringLiteral("credential.interactive=never"), QStringLiteral("fetch"), QStringLiteral("--all"), QStringLiteral("--prune"), QStringLiteral("--quiet")}, nullptr, {}, env,
+            backgroundFetchTimeout_ms);
     }).then(this, [this, root] {
         m_bgFetching = false;
         if (auto next = std::exchange(m_afterFetch, {})) {
