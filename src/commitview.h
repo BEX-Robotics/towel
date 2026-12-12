@@ -20,6 +20,8 @@ public:
     QList<int> selection() const; // rows selected, newest first; the current one alone when no range
     void setCompare(int row); // the second commit of a comparison, outlined; -1 for none
     void endReorder();        // after the rebase that applied a reorder: show history as it is
+    bool canMove(int delta) const; // the selected commit can go one place up (-1) or down (1) among the unpushed ones
+    void moveCurrent(int delta);   // Ctrl+Shift+Up/Down
     void demoDrag(int fromRow, int toRow, bool release); // dev aid: drag a row onto another, as a mouse would
 
 signals:
@@ -79,7 +81,6 @@ private:
     void startDrag();
     void dragTo(int y);
     void endDrag(bool keep); // keep: the order it reached, else the one before it
-    void moveCurrent(int delta);
     bool selected(int slot) const;
     void applyOrder();
     std::vector<int> m_order; // content row per slot while a reorder is made or applied, else empty

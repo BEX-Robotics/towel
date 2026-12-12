@@ -68,6 +68,7 @@ private:
     void addResetMenu(QMenu *menu, const QString &id);
     void addPushActions(QMenu *menu, const QString &id);
     void addRefActions(QMenu *menu, const QString &id);
+    void addMoveActions(QMenu *menu);
     void autoFetch(QPushButton *fetch);
     void askBeforePull();
     void recentMenu();
