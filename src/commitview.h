@@ -74,6 +74,8 @@ private:
     int slotOf(int content) const;
     bool reordered() const;
     int deepestChanged() const; // the lowest slot whose commit moved; -1 for none
+    QStringList chainIDs() const; // the movable commits, newest first
+    void carryDrag();
     void startDrag();
     void dragTo(int y);
     void endDrag(bool keep); // keep: the order it reached, else the one before it
@@ -85,6 +87,8 @@ private:
     int m_dragAt = -1;    // slot index of the dragged commit
     int m_pressSlot = -1; // the slot the left button went down on, while it is down
     int m_pressY = 0;
+    std::vector<int> m_pressChain; // the movable rows at the press, to follow them through a reload
+    QStringList m_pressChainIDs;
     int m_grab = 0;   // mouse y minus the dragged row's top
     int m_mouseY = 0; // while dragging
     bool m_dragging = false;
