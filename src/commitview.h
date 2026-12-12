@@ -70,7 +70,10 @@ private:
     static int moreWidth(int count);
     int m_rowHAtZoom = rowHeight(); // row height before the last zoom, to keep the top row in place
     int refsWidth() const { return m_refsWidthCache; } // left column with branch/tag chips; 0 when narrow (chips go inline)
-    int authorWidth() const;
+    int authorWidth() const { return m_authorWidthCache; }
+    int authorWidthFull() const;
+    int authorsNeeded() const;
+    int m_authorWidthCache = 0; // set by fitColumns, on each paint
     int dateWidth() const;
     int blastWidth() const; // the blast radius icon left of the date
     void paintRow(QPainter &p, int slot, int y);

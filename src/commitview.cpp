@@ -127,18 +127,36 @@ int CommitView::refsWidthFull() const {
     return viewport()->width() > 4 * w ? w : 0;
 }
 
-// The ref column and the graph get their roomy widths while every title on
-// screen fits. Once one is cut, they shrink to what the rows around need (the
-// widest label, the lanes drawn) and the titles get the rest.
+// The ref, graph and author columns get their roomy widths while every title
+// on screen fits. Once one is cut, they shrink to what the rows around need
+// (the widest label, the lanes drawn, the longest name) and the titles get
+// the rest.
 void CommitView::fitColumns() {
     const int full = refsWidthFull();
     m_refsWidthCache = full;
     m_graphWidthCache = graphWidth(2);
-    if (!full || !titlesCut())
+    m_authorWidthCache = authorWidthFull();
+    if ((!full && !m_authorWidthCache) || !titlesCut())
         return;
 
-    m_graphWidthCache = graphWidth(1);
-    m_refsWidthCache = std::min(full, refsNeeded());
+    if (full) {
+        m_graphWidthCache = graphWidth(1);
+        m_refsWidthCache = std::min(full, refsNeeded());
+    }
+    if (m_authorWidthCache)
+        m_authorWidthCache = std::min(m_authorWidthCache, authorsNeeded());
+}
+
+// The author column's width for the names on screen and a page either side.
+int CommitView::authorsNeeded() const {
+    const int sv = verticalScrollBar()->value(), h = viewport()->height();
+    const int first = std::max(0, sv / rowHeight() - h / rowHeight()), last = std::min(m_model->count() - 1, (sv + 2 * h) / rowHeight());
+    const QFontMetrics fm(theme::uiFont(12));
+    int widest = 0;
+    for (int r = first; r <= last; ++r)
+        widest = std::max(widest, fm.horizontalAdvance(m_model->authorOf(m_model->row(r))));
+
+    return widest + 12; // the 4 + 8 the name is drawn inside
 }
 
 // Over the same rows as graphWidth: the view and a page either side.
@@ -176,7 +194,7 @@ int CommitView::refsNeeded() const {
     return need;
 }
 
-int CommitView::authorWidth() const { return viewport()->width() > theme::z(880) ? theme::z(130) : 0; }
+int CommitView::authorWidthFull() const { return viewport()->width() > theme::z(880) ? theme::z(130) : 0; }
 
 // As wide as the longest date relativeTime can give, in this locale and zoom.
 int CommitView::dateWidth() const {
