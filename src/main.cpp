@@ -26,6 +26,13 @@ QString startRepo(const QStringList &args) {
 
     return QDir::currentPath();
 }
+
+// Wayland matches a window to its desktop file by this name; Flatpak renames
+// that file to the app id.
+QString desktopName() {
+    const QString flatpakID = qEnvironmentVariable("FLATPAK_ID");
+    return flatpakID.isEmpty() ? QStringLiteral("towel") : flatpakID;
+}
 } // namespace
 
 int main(int argc, char *argv[]) {
@@ -47,7 +54,7 @@ int main(int argc, char *argv[]) {
     app.setApplicationName(QStringLiteral("towel"));
     app.setApplicationDisplayName(QStringLiteral("Towel"));
     app.setOrganizationName(QStringLiteral("towel"));
-    app.setDesktopFileName(QStringLiteral("towel"));
+    app.setDesktopFileName(desktopName());
 
     // Our own dark look, independent of the desktop theme.
     app.setStyle(QStyleFactory::create(QStringLiteral("Fusion")));

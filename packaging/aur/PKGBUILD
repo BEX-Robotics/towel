@@ -1,0 +1,23 @@
+# Maintainer: Pavel <47280405+pavel-teramips@users.noreply.github.com>
+pkgname=towel
+pkgver=0.3.1
+pkgrel=1
+pkgdesc="Fast, native git client (Qt 6 + libgit2, no Electron)"
+arch=('x86_64' 'aarch64')
+url="https://github.com/BEX-Robotics/towel"
+license=('GPL-3.0-or-later')
+depends=('qt6-base' 'syntax-highlighting' 'libgit2' 'git' 'gcc-libs' 'glibc' 'hicolor-icon-theme')
+makedepends=('cmake' 'ninja')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cmake -B build -S "$pkgname-$pkgver" -G Ninja \
+    -DCMAKE_BUILD_TYPE=None \
+    -DCMAKE_INSTALL_PREFIX=/usr
+  cmake --build build
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+}

@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.BEX_Robotics.Towel</id>
+  <name>Towel</name>
+  <summary>Fast, native git client</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="io.github.bex_robotics">
+    <name>BEX Robotics</name>
+  </developer>
+  <description>
+    <p>
+      Towel shows a repository's history as a commit graph and lets you work with it:
+      stage and commit, push and pull, reorder and squash local commits, edit messages,
+      compare commits, blame a file, and resolve merge conflicts. It reads repositories
+      with libgit2 and runs your own git for every change, so hooks, credentials and
+      configuration work as they do on the command line.
+    </p>
+    <p>
+      It is built with Qt Widgets and paints everything itself: no web engine, and under
+      100 MB of memory with a 12,700-commit repository open.
+    </p>
+    <ul>
+      <li>Drag an unpushed commit to reorder it; a reorder that would conflict asks first</li>
+      <li>Push part of a branch from the commit you hover</li>
+      <li>Blame, file history, and search for the commits that added or removed some code</li>
+      <li>A tab per repository, and worktrees</li>
+      <li>A command palette for every command, branch and recent repository</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.BEX_Robotics.Towel.desktop</launchable>
+  <provides>
+    <binary>towel</binary>
+  </provides>
+  <url type="homepage">https://github.com/BEX-Robotics/towel</url>
+  <url type="bugtracker">https://github.com/BEX-Robotics/towel/issues</url>
+  <url type="vcs-browser">https://github.com/BEX-Robotics/towel</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>The commit graph</caption>
+      <image>https://raw.githubusercontent.com/BEX-Robotics/towel/v0.3.1/docs/img/hero.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Blame</caption>
+      <image>https://raw.githubusercontent.com/BEX-Robotics/towel/v0.3.1/docs/img/blame.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Comparing two commits</caption>
+      <image>https://raw.githubusercontent.com/BEX-Robotics/towel/v0.3.1/docs/img/compare.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Resolving a merge conflict</caption>
+      <image>https://raw.githubusercontent.com/BEX-Robotics/towel/v0.3.1/docs/img/conflict.png</image>
+    </screenshot>
+  </screenshots>
+  <branding>
+    <color type="primary" scheme_preference="light">#ece6da</color>
+    <color type="primary" scheme_preference="dark">#1b1d23</color>
+  </branding>
+  <content_rating type="oars-1.1"/>
+  <categories>
+    <category>Development</category>
+    <category>RevisionControl</category>
+  </categories>
+  <releases>
+    <release version="0.3.1" date="2026-12-14">
+      <description>
+        <p>Runs natively on Wayland, and is packaged for Flathub.</p>
+      </description>
+    </release>
+    <release version="0.3.0" date="2026-12-14">
+      <description>
+        <p>Reorder and squash local commits, push part of a branch from a hovered commit,
+        blame, file history, code search, comparing commits, tabs and worktrees.</p>
+      </description>
+    </release>
+  </releases>
+</component>

@@ -1,0 +1,59 @@
+# Flatpak build of Towel, as submitted to Flathub (github.com/flathub/flathub).
+# KDE's runtime brings Qt 6 and KSyntaxHighlighting; libgit2 and git are built
+# here. git is bundled because Towel runs git for every change and the runtime
+# does not ship it; the user's own hooks and credential helpers therefore run
+# inside the sandbox, with what it can reach.
+id: io.github.BEX_Robotics.Towel
+runtime: org.kde.Platform
+runtime-version: '6.11'
+sdk: org.kde.Sdk
+command: towel
+rename-desktop-file: towel.desktop
+rename-icon: towel
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --share=network # fetch, pull, push
+  - --filesystem=home # the repositories
+  - --socket=ssh-auth # ssh remotes through the user's agent
+modules:
+  - name: libgit2
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_TESTS=OFF
+      - -DBUILD_CLI=OFF
+      - -DUSE_SSH=OFF # Towel reads with libgit2; the network goes through git
+      - -DUSE_HTTPS=OFF
+    sources:
+      - type: archive
+        url: https://github.com/libgit2/libgit2/archive/refs/tags/v1.9.1.tar.gz
+        sha256: 14cab3014b2b7ad75970ff4548e83615f74d719afe00aa479b4a889c1e13fc00
+
+  - name: git
+    buildsystem: simple
+    build-commands:
+      - make -j$FLATPAK_BUILDER_N_JOBS prefix=/app NO_TCLTK=1 NO_GETTEXT=1 NO_RUST=1 INSTALL_SYMLINKS=1 all
+      - make prefix=/app NO_TCLTK=1 NO_GETTEXT=1 NO_RUST=1 INSTALL_SYMLINKS=1 install
+    cleanup:
+      - /share/perl5
+      - /share/gitweb
+      - /share/git-gui
+      - /share/gitk
+    sources:
+      - type: archive
+        url: https://mirrors.edge.kernel.org/pub/software/scm/git/git-2.56.1.tar.xz
+        sha256: f0b0bf89264b9bd2e1c640363e7529643989da76281600473c50745cd34a607f
+
+  - name: towel
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+    post-install:
+      - install -Dm644 packaging/flatpak/io.github.BEX_Robotics.Towel.metainfo.xml -t /app/share/metainfo
+    sources:
+      - type: git
+        url: https://github.com/BEX-Robotics/towel.git
+        tag: v0.3.1
