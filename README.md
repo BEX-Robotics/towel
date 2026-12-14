@@ -40,10 +40,12 @@ engine: under 100 MB resident with a 12,700-commit repository open, and history 
 Grab the latest build from [Releases](https://github.com/BEX-Robotics/towel/releases/latest):
 
 - **Linux:** `Towel-…-linux-x86_64.AppImage`. Make it executable (`chmod +x`) and run it.
-- **macOS (Apple Silicon):** `Towel-…-macos-arm64.dmg`. The app is not signed yet, so the
-  first time, right-click it → Open.
-- **Windows:** `Towel-…-windows-x64.zip`. Unzip anywhere and run `towel.exe`. SmartScreen may
-  warn because the app is not signed yet: More info → Run anyway.
+- **macOS (Apple Silicon):** `brew install --cask bex-robotics/tap/towel`, or
+  `Towel-…-macos-arm64.dmg`. The app is not signed yet, so from the dmg, the first time,
+  right-click it → Open.
+- **Windows:** `scoop bucket add bex-robotics https://github.com/BEX-Robotics/scoop-bucket`, then
+  `scoop install bex-robotics/towel`; or `Towel-…-windows-x64.zip`: unzip anywhere and run
+  `towel.exe`. SmartScreen may warn because the app is not signed yet: More info → Run anyway.
 
 Towel needs `git` on your PATH for pushing, pulling and committing.
 
