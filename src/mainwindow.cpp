@@ -15,6 +15,7 @@
 #include "theme.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QCloseEvent>
 #include <QCursor>
 #include <QDesktopServices>
@@ -479,6 +480,8 @@ QWidget *MainWindow::buildTopBar() {
     connect(m_fetch, &QPushButton::clicked, m_repo, &Repo::loadPulls);
     autoFetch(m_fetch);
     askBeforePull();
+    settingMenu(m_pull, "autoPull", QStringLiteral("Pull automatically when it only fast-forwards"), false);
+    settingMenu(m_push, "pullBeforePush", QStringLiteral("Pull first without asking when the remote moved on"), false);
     connect(m_pull, &QPushButton::clicked, m_repo, &Repo::pull);
     connect(m_push, &QPushButton::clicked, this, [this] { m_repo->push(false); });
     connect(refresh, &QPushButton::clicked, m_repo, &Repo::refresh);
@@ -575,6 +578,7 @@ void MainWindow::updatePushTarget() {
 void MainWindow::onLoaded() {
     setWindowTitle(m_repo->name() + QStringLiteral(" — Towel"));
     updatePushTarget();
+    pullIfOnlyBehind();
     m_tabs->showRepo(m_repo->path(), m_repo->name());
     {
         QSettings st;
@@ -832,33 +836,56 @@ void MainWindow::askBeforePull() {
     m_repo->setAskPull([this](const QString &branch, int commits, bool canForce) {
         if (qEnvironmentVariableIsSet("TOWEL_DEMO_SCRIPT")) // a scripted run pulls, or forces with TOWEL_DEMO_FORCE
             return qEnvironmentVariableIsSet("TOWEL_DEMO_FORCE") && canForce ? Repo::PullAnswer::Force : Repo::PullAnswer::Pull;
+        if (QSettings().value("pullBeforePush").toBool()) return Repo::PullAnswer::Pull; // "Don't ask again"
         QMessageBox box(QMessageBox::Question, QStringLiteral("Remote moved on"),
             QStringLiteral("%1 has %2 new commit%3 this branch doesn't have.").arg(branch).arg(commits).arg(commits == 1 ? QString() : QStringLiteral("s")),
             QMessageBox::Cancel, this);
         box.setInformativeText(QStringLiteral("Pull them first, moving your unpushed commits on top, then push?"));
+        auto *remember = new QCheckBox(QStringLiteral("Don't ask again: always pull first (Push's right-click menu turns this back off)"), &box);
+        box.setCheckBox(remember);
         QPushButton *pull = box.addButton(QStringLiteral("Pull, then push"), QMessageBox::AcceptRole);
         QPushButton *force = canForce ? box.addButton(QStringLiteral("Overwrite remote (force)"), QMessageBox::DestructiveRole) : 0;
         if (force) force->setToolTip(QStringLiteral("For when you rewrote commits you had already pushed. Their %1 new commits are dropped from %2.").arg(commits).arg(branch));
         box.setDefaultButton(pull);
         box.exec();
+        if (box.clickedButton() == pull && remember->isChecked()) QSettings().setValue("pullBeforePush", true);
         if (box.clickedButton() == pull) return Repo::PullAnswer::Pull;
 
         return force && box.clickedButton() == force ? Repo::PullAnswer::Force : Repo::PullAnswer::Cancel;
     });
 }
 
+// With "Pull automatically" on (Pull's right-click menu), a branch that is
+// only behind its upstream, with nothing of its own to rebase, catches up by
+// itself after a fetch.
+void MainWindow::pullIfOnlyBehind() {
+    if (!QSettings().value("autoPull").toBool() || m_repo->opRunning() || m_repo->detached() || m_repo->upstream().isEmpty())
+        return;
+    const QString attempt = m_repo->path() + QLatin1Char(':') + m_repo->upstream() + QLatin1Char(':') + QString::number(m_repo->behind());
+    if (m_repo->behind() > 0 && !m_repo->ahead() && m_repo->sequencerState().isEmpty() && attempt != m_autoPulled) {
+        m_autoPulled = attempt; // a pull that fails is not retried until the remote moves again
+        m_repo->pull();
+    }
+}
+
+// Towel's settings live where they act: a toolbar button's right-click menu
+// holds its on/off setting, stored under `key`.
+void MainWindow::settingMenu(QPushButton *button, const char *key, const QString &label, bool byDefault) {
+    button->setToolTip(button->toolTip() + QStringLiteral("\nRight-click: ") + label.toLower());
+    button->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(button, &QWidget::customContextMenuRequested, this, [button, key, label, byDefault](const QPoint &pos) {
+        QMenu menu;
+        QAction *a = menu.addAction(label);
+        a->setCheckable(true);
+        a->setChecked(QSettings().value(key, byDefault).toBool());
+        if (menu.exec(button->mapToGlobal(pos)) == a) QSettings().setValue(key, a->isChecked());
+    });
+}
+
 // Fetch quietly every 5 minutes, unless turned off in the Fetch button's right-click menu.
 void MainWindow::autoFetch(QPushButton *fetch) {
     const auto on = [] { return QSettings().value("autoFetch", true).toBool(); };
-    fetch->setToolTip(QStringLiteral("git fetch --all --prune\nRight-click: fetch automatically every 5 minutes"));
-    fetch->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(fetch, &QWidget::customContextMenuRequested, this, [fetch, on](const QPoint &pos) {
-        QMenu menu;
-        QAction *a = menu.addAction(QStringLiteral("Fetch automatically every 5 minutes"));
-        a->setCheckable(true);
-        a->setChecked(on());
-        if (menu.exec(fetch->mapToGlobal(pos)) == a) QSettings().setValue("autoFetch", a->isChecked());
-    });
+    settingMenu(fetch, "autoFetch", QStringLiteral("Fetch automatically every 5 minutes"), true);
     auto *timer = new QTimer(this);
     timer->setInterval(5 * 60 * 1000);
     connect(timer, &QTimer::timeout, this, [this, on] {

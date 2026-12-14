@@ -75,6 +75,9 @@ private:
     int nextToPush(const QString &id) const;
     void addRewordHeader(QDialog *dlg, QVBoxLayout *v, const QString &id, bool pushed);
     void autoFetch(QPushButton *fetch);
+    void settingMenu(QPushButton *button, const char *key, const QString &label, bool byDefault);
+    void pullIfOnlyBehind();
+    QString m_autoPulled; // repository, upstream and commits behind of the last automatic pull
     void askBeforePull();
     void recentMenu();
     void arrowIcon(QPushButton *b, theme::Icon icon);
