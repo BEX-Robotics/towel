@@ -1,6 +1,7 @@
 #pragma once
 #include <QHash>
 #include <QMainWindow>
+#include <QSet>
 #include <QVariantMap>
 #include <vector>
 
@@ -77,7 +78,7 @@ private:
     void autoFetch(QPushButton *fetch);
     void settingMenu(QPushButton *button, const char *key, const QString &label, bool byDefault);
     void pullIfOnlyBehind();
-    QString m_autoPulled; // repository, upstream and commits behind of the last automatic pull
+    QSet<QString> m_autoPulled; // repository, upstream and commits behind of each automatic pull tried
     void askBeforePull();
     void recentMenu();
     void arrowIcon(QPushButton *b, theme::Icon icon);

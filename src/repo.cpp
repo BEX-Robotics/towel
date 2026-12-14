@@ -640,6 +640,13 @@ void Repo::pull() {
     runGit(QStringLiteral("Pull (rebase)"), {QStringLiteral("pull"), QStringLiteral("--rebase"), QStringLiteral("--autostash")});
 }
 
+// Moves the branch up to its fetched upstream when that is a plain fast-forward;
+// git refuses, touching nothing, when local changes are in the way.
+void Repo::pullFastForward() {
+    journalBegin(QStringLiteral("pull"), QStringLiteral("--keep"));
+    runGit(QStringLiteral("Pull (fast-forward)"), {QStringLiteral("merge"), QStringLiteral("--ff-only"), QStringLiteral("@{u}")});
+}
+
 // Background fetch: no status strip, never asks for a password or passphrase (ssh has no tty and
 // no askpass; credential helpers are told not to prompt). A git command started meanwhile waits
 // for it (runGit), so the two never fight over ref locks.

@@ -77,6 +77,7 @@ public:
     void pushPart(const QString &rev, bool only, const QString &fingerprint = {});
     void fetch();
     void fetchQuietly();
+    void pullFastForward(); // only a fast-forward to the fetched upstream, never a stash or rebase
 
     // asked before a partial push rebases onto a remote branch that moved on; false cancels
     enum class PullAnswer { Cancel, Pull, Force };

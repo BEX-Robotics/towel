@@ -561,7 +561,8 @@ void MainWindow::updateBranchChip() {
     m_branch->setVisible(m_repo->isOpen());
     m_pull->setText(m_repo->behind() ? QStringLiteral("Pull  %1").arg(m_repo->behind()) : QStringLiteral("Pull"));
     m_push->setText(m_repo->ahead() ? QStringLiteral("Push  %1").arg(m_repo->ahead()) : QStringLiteral("Push"));
-    m_push->setToolTip(m_repo->upstream().isEmpty() ? QStringLiteral("git push (sets upstream)") : QStringLiteral("git push → ") + m_repo->upstream());
+    m_push->setToolTip((m_repo->upstream().isEmpty() ? QStringLiteral("git push (sets upstream)") : QStringLiteral("git push → ") + m_repo->upstream())
+        + m_push->property("settingHint").toString());
 }
 
 // The graph's hover push button pushes to the branch's upstream; it needs to
@@ -856,22 +857,26 @@ void MainWindow::askBeforePull() {
 }
 
 // With "Pull automatically" on (Pull's right-click menu), a branch that is
-// only behind its upstream, with nothing of its own to rebase, catches up by
-// itself after a fetch.
+// only behind its upstream, with nothing of its own to rebase, fast-forwards
+// by itself after a fetch; with local changes in the way git leaves it be.
 void MainWindow::pullIfOnlyBehind() {
-    if (!QSettings().value("autoPull").toBool() || m_repo->opRunning() || m_repo->detached() || m_repo->upstream().isEmpty())
+    if (!QSettings().value("autoPull").toBool() || m_repo->opRunning() || m_repo->indexBusy() || m_repo->detached() || m_repo->upstream().isEmpty())
         return;
+    if (m_center->currentWidget() == m_rebase) // its plan is of the history as it is
+        return;
+
     const QString attempt = m_repo->path() + QLatin1Char(':') + m_repo->upstream() + QLatin1Char(':') + QString::number(m_repo->behind());
-    if (m_repo->behind() > 0 && !m_repo->ahead() && m_repo->sequencerState().isEmpty() && attempt != m_autoPulled) {
-        m_autoPulled = attempt; // a pull that fails is not retried until the remote moves again
-        m_repo->pull();
+    if (m_repo->behind() > 0 && !m_repo->ahead() && m_repo->sequencerState().isEmpty() && !m_autoPulled.contains(attempt)) {
+        m_autoPulled.insert(attempt); // a pull that fails is not retried until the remote moves again
+        m_repo->pullFastForward();
     }
 }
 
 // Towel's settings live where they act: a toolbar button's right-click menu
 // holds its on/off setting, stored under `key`.
 void MainWindow::settingMenu(QPushButton *button, const char *key, const QString &label, bool byDefault) {
-    button->setToolTip(button->toolTip() + QStringLiteral("\nRight-click: ") + label.toLower());
+    button->setProperty("settingHint", QStringLiteral("\nRight-click: ") + label.toLower()); // kept when the tooltip is rewritten
+    button->setToolTip(button->toolTip() + button->property("settingHint").toString());
     button->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(button, &QWidget::customContextMenuRequested, this, [button, key, label, byDefault](const QPoint &pos) {
         QMenu menu;
