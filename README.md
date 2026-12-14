@@ -39,7 +39,10 @@ engine: under 100 MB resident with a 12,700-commit repository open, and history 
 
 Grab the latest build from [Releases](https://github.com/BEX-Robotics/towel/releases/latest):
 
-- **Linux:** `Towel-…-linux-x86_64.AppImage`. Make it executable (`chmod +x`) and run it.
+- **Linux:** `Towel-…-linux-x86_64.AppImage`. Make it executable (`chmod +x`) and run it. Or
+  the Flatpak, sandboxed: `flatpak install --user Towel-…-linux-x86_64.flatpak` (it takes KDE's
+  runtime from Flathub, so add the Flathub remote first if your system lacks it). On Arch,
+  [`packaging/aur`](packaging/aur) builds it from source.
 - **macOS (Apple Silicon):** `brew install --cask bex-robotics/tap/towel`, or
   `Towel-…-macos-arm64.dmg`. The app is not signed yet, so from the dmg, the first time,
   right-click it → Open.
