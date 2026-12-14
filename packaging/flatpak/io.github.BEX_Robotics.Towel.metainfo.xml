@@ -65,7 +65,7 @@
   <releases>
     <release version="0.3.1" date="2026-12-14">
       <description>
-        <p>Runs natively on Wayland, and is packaged for Flathub.</p>
+        <p>Also offered as a Flatpak.</p>
       </description>
     </release>
     <release version="0.3.0" date="2026-12-14">

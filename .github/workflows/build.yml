@@ -144,3 +144,30 @@ jobs:
         with:
           files: out/*
           generate_release_notes: true
+
+  # A Flatpak bundle (towel.flatpak), installed with `flatpak install`, on KDE's runtime.
+  flatpak:
+    name: flatpak
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:kde-6.11
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then echo "VER=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else echo "VER=dev" >> "$GITHUB_ENV"; fi
+
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: Towel-${{ env.VER }}-linux-x86_64.flatpak
+          manifest-path: packaging/flatpak/io.github.BEX_Robotics.Towel.yml
+          cache-key: flatpak-${{ hashFiles('packaging/flatpak/*.yml') }}
+
+      - name: Publish to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Towel-${{ env.VER }}-linux-x86_64.flatpak

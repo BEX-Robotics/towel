@@ -1,4 +1,5 @@
-# Flatpak build of Towel, as submitted to Flathub (github.com/flathub/flathub).
+# Flatpak build of Towel, from the checkout it sits in; CI attaches the bundle
+# to each release.
 # KDE's runtime brings Qt 6 and KSyntaxHighlighting; libgit2 and git are built
 # here. git is bundled because Towel runs git for every change and the runtime
 # does not ship it; the user's own hooks and credential helpers therefore run
@@ -54,6 +55,6 @@ modules:
     post-install:
       - install -Dm644 packaging/flatpak/io.github.BEX_Robotics.Towel.metainfo.xml -t /app/share/metainfo
     sources:
-      - type: git
-        url: https://github.com/BEX-Robotics/towel.git
-        tag: v0.3.1
+      - type: dir
+        path: ../..
+        skip: [build, deps, _deps] # a local build tree, when built from a working copy
