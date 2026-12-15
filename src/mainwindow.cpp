@@ -265,7 +265,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
         if (refused()) return;
 
         // a drop that replays cleanly is rebased at once; one that would stop
-        // on a conflict asks first, at the mouse
+        // on a conflict asks first
         QtConcurrent::run([root = m_repo->path(), base, ids] { return gitload::firstConflict(root, base, ids); })
             .then(this, [this, base, ids, refused, root = m_repo->path()](const gitload::PickConflict &conflict) {
                 if (m_repo->path() != root) return m_commits->endReorder();
@@ -1506,20 +1506,21 @@ void MainWindow::squash(const QList<int> &rows) {
         });
 }
 
-// A small menu where the commit was dropped: the files the new order would
-// stop on, and the two ways on. Esc or a click elsewhere puts it back.
+// Asked in a dialog: a popup menu opened after the conflict check, outside
+// any click, is never shown on Wayland, and the next click put the drop back.
 bool MainWindow::confirmConflictingReorder(const gitload::PickConflict &conflict) {
-    QMenu menu(this);
+    if (qEnvironmentVariableIsSet("TOWEL_DEMO_SCRIPT")) return qEnvironmentVariableIsSet("TOWEL_DEMO_FORCE"); // a scripted run puts it back, or goes on with TOWEL_DEMO_FORCE
     const int shown = std::min<int>(int(conflict.paths.size()), 4);
     QStringList lines = conflict.paths.mid(0, shown);
     if (conflict.paths.size() > shown) lines << QStringLiteral("and %1 more").arg(conflict.paths.size() - shown);
-    menu.addSection(QStringLiteral("This order conflicts at \u201c%1\u201d").arg(conflict.commit.left(60))); // quotes
-    for (const QString &l : lines) menu.addAction(l)->setEnabled(false);
-    menu.addSeparator();
-    QAction *go = menu.addAction(QStringLiteral("Reorder and resolve the conflicts"));
-    menu.addAction(QStringLiteral("Put it back"));
-    if (qEnvironmentVariableIsSet("TOWEL_DEMO_SCRIPT")) return qEnvironmentVariableIsSet("TOWEL_DEMO_FORCE"); // a scripted run puts it back, or goes on with TOWEL_DEMO_FORCE
-    return menu.exec(QCursor::pos()) == go;
+    QMessageBox box(QMessageBox::Question, QStringLiteral("Reorder"),
+        QStringLiteral("This order conflicts at \u201c%1\u201d").arg(conflict.commit.left(60)), QMessageBox::NoButton, this); // quotes
+    box.setInformativeText(lines.join(QLatin1Char('\n')));
+    QPushButton *go = box.addButton(QStringLiteral("Reorder and resolve the conflicts"), QMessageBox::AcceptRole);
+    box.setDefaultButton(box.addButton(QStringLiteral("Put it back"), QMessageBox::RejectRole));
+    box.exec();
+
+    return box.clickedButton() == go;
 }
 
 void MainWindow::runDemo() {
