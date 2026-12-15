@@ -66,7 +66,7 @@ private:
     int refsWidthFull() const;
     qreal chipTextWidth(const RefGroup &g, qreal maxW) const;
     qreal chipWidth(const RefGroup &g, qreal maxW) const;
-    static RefGroup shownRef(const QList<RefGroup> &refs);
+    RefGroup shownRef(const QList<RefGroup> &refs) const;
     static int moreWidth(int count);
     int m_rowHAtZoom = rowHeight(); // row height before the last zoom, to keep the top row in place
     int refsWidth() const { return m_refsWidthCache; } // left column with branch/tag chips; 0 when narrow (chips go inline)

@@ -15,6 +15,11 @@ struct RefGroup {
     bool local = false, remote = false, tag = false, current = false, head = false;
 };
 
+// The remote of an upstream such as "origin/main"; "origin" when there is none.
+inline QString homeRemote(const QString &upstream) {
+    return upstream.isEmpty() ? QStringLiteral("origin") : upstream.section(QLatin1Char('/'), 0, 0);
+}
+
 // History. Holds only the compact graph rows; commit titles are read from git
 // on demand for rows being painted (with a small cache).
 class CommitModel : public QObject {

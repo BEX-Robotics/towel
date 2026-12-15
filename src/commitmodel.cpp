@@ -9,7 +9,9 @@
 
 namespace {
 
-QList<RefGroup> groupRefs(const QList<RefLabel> &refs) {
+// A remote branch joins the local one of its short name only on `home`, the
+// current branch's upstream remote: "prod/main" stays apart from "main".
+QList<RefGroup> groupRefs(const QList<RefLabel> &refs, const QString &home) {
     QList<RefGroup> groups;
     auto find = [&](const QString &name) -> int {
         for (int i = 0; i < groups.size(); ++i)
@@ -25,9 +27,8 @@ QList<RefGroup> groupRefs(const QList<RefLabel> &refs) {
             continue;
         }
         QString base = r.name;
-        if (r.kind == QLatin1String("remote")) {
-            const int slash = base.indexOf(QLatin1Char('/'));
-            const QString shortName = slash >= 0 ? base.mid(slash + 1) : base;
+        if (r.kind == QLatin1String("remote") && base.startsWith(home + QLatin1Char('/'))) {
+            const QString shortName = base.mid(home.size() + 1);
             for (const RefLabel &o : refs)
                 if (o.kind == QLatin1String("local") && o.name == shortName) base = shortName;
         }
@@ -99,7 +100,8 @@ void CommitModel::setData(const QString &root, LoadResult &res) {
     m_names = std::move(res.authorNames);
     m_emails = std::move(res.authorEmails);
     m_refs.clear();
-    for (auto it = res.refs.cbegin(); it != res.refs.cend(); ++it) m_refs.insert(it.key(), groupRefs(it.value()));
+    const QString home = homeRemote(res.upstream);
+    for (auto it = res.refs.cbegin(); it != res.refs.cend(); ++it) m_refs.insert(it.key(), groupRefs(it.value(), home));
     res.refs.clear();
     m_wipCount = res.wipCount;
     m_lanes = res.lanes;

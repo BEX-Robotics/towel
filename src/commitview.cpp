@@ -438,11 +438,14 @@ void CommitView::paintNode(QPainter &p, const CommitRow *r, qreal x, qreal mid) 
 }
 
 // The ref the left column shows for a commit: the current branch, else HEAD,
-// a local branch, a remote one, a tag; a remote one without its "origin/".
-RefGroup CommitView::shownRef(const QList<RefGroup> &refs) {
+// a local branch, a remote one, a tag. A remote one drops its remote's name
+// when that is the upstream's (the cloud icon says "remote"), and keeps any
+// other, so "prod/main" does not pass for the upstream's "main".
+RefGroup CommitView::shownRef(const QList<RefGroup> &refs) const {
     const auto score = [](const RefGroup &g) { return g.current * 8 + g.head * 4 + g.local * 2 + !g.tag; };
     RefGroup g = *std::max_element(refs.begin(), refs.end(), [&](const RefGroup &a, const RefGroup &b) { return score(a) < score(b); });
-    if (g.remote && !g.local && g.name.contains(QLatin1Char('/'))) g.name = g.name.section(QLatin1Char('/'), 1); // the cloud icon says "remote"
+    const QString home = homeRemote(m_pushRemote);
+    if (g.remote && !g.local && g.name.startsWith(home + QLatin1Char('/'))) g.name = g.name.mid(home.size() + 1);
     return g;
 }
 
