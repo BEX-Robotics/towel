@@ -532,6 +532,19 @@ QWidget *MainWindow::buildStatusStrip() {
     return m_strip;
 }
 
+// Git's last line, readier: ids in 8 digits, and a push's "06cc3cd0..dc372a61  dc372a61 -> main"
+// as "main: 06cc3cd0 → dc372a61".
+static QString readable(QString line) {
+    static const QRegularExpression fullID(QStringLiteral("\\b([0-9a-f]{8})[0-9a-f]{32}\\b"));
+    static const QRegularExpression moved(QStringLiteral("^\\s*\\+?\\s*([0-9a-f]{7,})(\\.\\.\\.?)([0-9a-f]{7,})\\s+\\S+\\s+->\\s+(\\S+)"));
+    line.replace(fullID, QStringLiteral("\\1"));
+    const QRegularExpressionMatch m = moved.match(line);
+    if (!m.hasMatch())
+        return line;
+
+    return QStringLiteral("%1: %2 \u2192 %3%4").arg(m.captured(4), m.captured(1), m.captured(3), m.captured(2) == QLatin1String("...") ? QStringLiteral(" (forced)") : QString()); // →
+}
+
 void MainWindow::updateOp() {
     if (m_repo->opRunning()) ++m_opSeq; // a "done" strip's timer from before leaves this op's strip be
     if (!m_repo->opRunning() && !m_pushSettling && m_commits->pendingPush() >= 0) {
@@ -567,8 +580,7 @@ void MainWindow::updateOp() {
     m_opText->setText(m_repo->opLabel() + (running ? QStringLiteral("…") : failed ? QStringLiteral(" failed")
                                                                                   : QStringLiteral(" done")));
     const QStringList lines = m_repo->opOutput().trimmed().split(QLatin1Char('\n'));
-    static const QRegularExpression fullID(QStringLiteral("\\b([0-9a-f]{8})[0-9a-f]{32}\\b"));
-    m_opLast->setText(lines.isEmpty() ? QString() : QString(lines.last()).replace(fullID, QStringLiteral("\\1"))); // git names a pushed id in full
+    m_opLast->setText(lines.isEmpty() ? QString() : readable(lines.last()));
     m_opLog->setPlainText(m_repo->opOutput());
     m_opForce->setVisible(m_repo->opCanForce() && !running);
     m_opToggle->setVisible(!running && !m_repo->opOutput().isEmpty());

@@ -54,6 +54,12 @@ QProcessEnvironment gitEnv() {
     env.insert(QStringLiteral("GIT_SEQUENCE_EDITOR"), QStringLiteral("true"));
     env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
 
+    // ids in git's output in 8 digits, as Towel shows them; added to any config the environment gives
+    const int n = env.value(QStringLiteral("GIT_CONFIG_COUNT")).toInt();
+    env.insert(QStringLiteral("GIT_CONFIG_KEY_%1").arg(n), QStringLiteral("core.abbrev"));
+    env.insert(QStringLiteral("GIT_CONFIG_VALUE_%1").arg(n), QStringLiteral("8"));
+    env.insert(QStringLiteral("GIT_CONFIG_COUNT"), QString::number(n + 1));
+
     return env;
 }
 
