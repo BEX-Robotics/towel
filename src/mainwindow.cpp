@@ -34,6 +34,7 @@
 #include <QPainterPath>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QShortcut>
 #include <QStandardPaths>
@@ -253,8 +254,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
     connect(m_repo, &Repo::restoreMessage, this, [this](const QString &msg) { m_commitPanel->setAmendInfo(msg, false); });
     connect(m_repo, &Repo::opFinished, this, [this](bool ok) {
         m_opLog->setVisible(!ok && !m_repo->opOutput().isEmpty());
-        if (ok) QTimer::singleShot(3500, this, [this] {
-            if (!m_repo->opRunning() && !m_repo->opFailed()) m_repo->dismissOp();
+
+        // only this op's own strip, long enough to read; a later op's stays
+        if (ok) QTimer::singleShot(6000, this, [this, done = ++m_opSeq] {
+            if (done == m_opSeq && !m_repo->opRunning() && !m_repo->opFailed()) m_repo->dismissOp();
         });
     });
 
@@ -530,6 +533,7 @@ QWidget *MainWindow::buildStatusStrip() {
 }
 
 void MainWindow::updateOp() {
+    if (m_repo->opRunning()) ++m_opSeq; // a "done" strip's timer from before leaves this op's strip be
     if (!m_repo->opRunning() && !m_pushSettling && m_commits->pendingPush() >= 0) {
         // after this op another may follow at once (a rebase, then the push): look once it has had the chance
         QTimer::singleShot(0, this, [this] {
@@ -563,7 +567,8 @@ void MainWindow::updateOp() {
     m_opText->setText(m_repo->opLabel() + (running ? QStringLiteral("…") : failed ? QStringLiteral(" failed")
                                                                                   : QStringLiteral(" done")));
     const QStringList lines = m_repo->opOutput().trimmed().split(QLatin1Char('\n'));
-    m_opLast->setText(lines.isEmpty() ? QString() : lines.last());
+    static const QRegularExpression fullID(QStringLiteral("\\b([0-9a-f]{8})[0-9a-f]{32}\\b"));
+    m_opLast->setText(lines.isEmpty() ? QString() : QString(lines.last()).replace(fullID, QStringLiteral("\\1"))); // git names a pushed id in full
     m_opLog->setPlainText(m_repo->opOutput());
     m_opForce->setVisible(m_repo->opCanForce() && !running);
     m_opToggle->setVisible(!running && !m_repo->opOutput().isEmpty());

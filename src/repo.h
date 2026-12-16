@@ -150,6 +150,7 @@ signals:
     void restoreMessage(const QString &message); // after undoing a commit
 
 private:
+    QString shortID(const QString &rev) const; // a revision as the 8 hex digits of its commit
     void loadDoc(std::function<DiffData()> load);
     void onSwitched();
     QProcess *m_pullsProc = 0; // gh pr list, while it runs

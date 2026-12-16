@@ -154,6 +154,7 @@ private:
     QVariantMap m_openFile;
     QString m_openMode; // "" (commit file), "unstaged" or "staged"
     bool m_jumpOnHits = false;
+    quint64 m_opSeq = 0; // counts ops started and finished: a "done" strip's timer closes only its own
     QString m_pushRoot = {}; // the repository of the pending push
     bool m_pushSettling = false; // a push ended well: the pending label goes with the next load
     int m_hitPos = -1;

@@ -696,6 +696,14 @@ void Repo::push(bool force) {
     runGit(force ? QStringLiteral("Force push (with lease)") : QStringLiteral("Push"), args);
 }
 
+// `rev` ("HEAD~2" after a rebase, or a full id) as the 8 hex digits shown for a commit.
+QString Repo::shortID(const QString &rev) const {
+    GRepo r = {};
+    GObj o = {};
+    if (!openRepo(r, m_path) || git_revparse_single(o.out(), r, rev.toUtf8().constData()) != 0) return rev.left(8);
+    return oidStr(git_object_id(o)).left(8);
+}
+
 // Push `id`, or (only) just `id` after moving it onto the remote tip. The checks and the fetch run
 // on a worker; nothing is rewritten or pushed when they fail.
 void Repo::pushPart(const QString &rev, bool only, const QString &fingerprint) {
@@ -706,7 +714,7 @@ void Repo::pushPart(const QString &rev, bool only, const QString &fingerprint) {
         return;
     }
     const bool whole = rev == QLatin1String("HEAD"); // the Push button
-    const QString label = whole ? QStringLiteral("Push") : (only ? QStringLiteral("Push only ") : QStringLiteral("Push up to ")) + rev.left(8);
+    const QString label = whole ? QStringLiteral("Push") : (only ? QStringLiteral("Push only ") : QStringLiteral("Push up to ")) + shortID(rev);
     setOp(true, label, QString(), false);
     const QString root = m_path, branch = m_branch;
     QtConcurrent::run([=] { return planPartialPush(root, branch, rev, only, fingerprint); }).then(this, [this, label, root, branch, only, whole](PartialPush p) {
