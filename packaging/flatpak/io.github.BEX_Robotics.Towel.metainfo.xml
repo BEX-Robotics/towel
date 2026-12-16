@@ -63,6 +63,15 @@
     <category>RevisionControl</category>
   </categories>
   <releases>
+    <release version="0.3.2" date="2026-12-16">
+      <description>
+        <p>A push shows at once: the remote's label moves and the commits sent pulse.
+        Squash two Ctrl+clicked commits from the right-click menu. A reorder that
+        conflicts asks in a dialog that Wayland shows. Pull before push can be
+        automatic. Branches of other remotes keep their remote's name. After a squash
+        the result is selected.</p>
+      </description>
+    </release>
     <release version="0.3.1" date="2026-12-14">
       <description>
         <p>Also offered as a Flatpak.</p>
