@@ -1576,6 +1576,11 @@ void MainWindow::squash(const QList<int> &rows) {
                 else
                     items << QVariantMap{{"id", id}, {"action", "fixup"}};
             }
+
+            // the result keeps the oldest one's author and date: the reload finds it by them
+            const int result = m_repo->commits()->indexOf(squashed.back());
+            m_selectedID = squashed.back();
+            rememberSelected(result);
             m_repo->rebase(base, items, {}, {});
         });
 }
