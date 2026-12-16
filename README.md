@@ -73,7 +73,8 @@ Install a `git-towel` symlink on your `PATH` to get `git towel`.
 | Esc | close diff |
 | Alt+↑ / Alt+↓ | previous / next file in the diff |
 | F5 / Ctrl+R | refresh (also automatic when the window regains focus) |
-| Ctrl+click | compare with the selected commit |
+| Ctrl+click | compare with the selected commit; two unpushed neighbours: right-click either to squash them |
+| Shift+click | select a range (right-click it to squash) |
 | drag, Ctrl+Shift+↑ / ↓ | reorder unpushed commits (Ctrl+Z undoes) |
 | Ctrl+Shift+P / F1 | command palette |
 | Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+W | next / previous repository tab, close tab |

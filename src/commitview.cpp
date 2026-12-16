@@ -1045,7 +1045,7 @@ void CommitView::contextMenuEvent(QContextMenuEvent *e) {
     const int slot = rowAt(e->pos().y());
     if (slot < 0 || m_dragging) return;
     const int r = contentAt(slot);
-    if (!selected(slot)) setCurrent(r, false); // a right-click inside the selection keeps it
+    if (!selected(slot) && r != m_compare) setCurrent(r, false); // a right-click inside the selection, or on a compared commit, keeps it
     emit menuRequested(r, e->globalPos());
 }
 

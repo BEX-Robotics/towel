@@ -1002,7 +1002,18 @@ void MainWindow::commitMenu(int row, const QPoint &pos) {
         return;
     }
 
-    if (const QList<int> rows = m_commits->selection(); rows.size() > 1) return rangeMenu(rows, pos);
+    const QList<int> rows = m_commits->selection();
+    if (rows.size() > 1) return rangeMenu(rows, pos);
+
+    // two commits Ctrl+clicked, next to each other among the unpushed ones, are a
+    // selection to the menu too, to squash; any other pair gets the one commit's menu
+    const int with = m_compareWith.isEmpty() ? -1 : m_repo->commits()->indexOf(m_compareWith), cur = rows.value(0, -1);
+    if (with >= 0 && cur >= 0 && (row == with || row == cur)) {
+        const std::vector<int> &chain = m_repo->commits()->movable();
+        const auto a = std::find(chain.begin(), chain.end(), cur), b = std::find(chain.begin(), chain.end(), with);
+        if (a != chain.end() && b != chain.end() && std::abs(a - b) == 1) return rangeMenu({std::min(cur, with), std::max(cur, with)}, pos);
+        if (row != cur) m_commits->setCurrent(row, false); // the menu acts on the current commit
+    }
 
     // Most likely first: push an unpushed commit, then rewrite it, then apply it
     // elsewhere; moving HEAD or adding refs is rarer, and copying goes last.
