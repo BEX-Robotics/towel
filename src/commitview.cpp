@@ -5,6 +5,7 @@
 #include "theme.h"
 
 #include <QApplication>
+#include <cmath>
 #include <QCursor>
 #include <QDateTime>
 #include <QKeyEvent>
@@ -183,7 +184,7 @@ int CommitView::refsNeeded() const {
     const int left = theme::z(10), full = refsWidthFull();
     int need = theme::z(40);
     for (int slot = first; slot <= last; ++slot) {
-        const auto &refs = m_model->refs(slot);
+        const QList<RefGroup> refs = refsShown(slot);
         if (refs.isEmpty())
             continue;
 
@@ -307,6 +308,7 @@ void CommitView::paintEvent(QPaintEvent *) {
     for (int r = first; r <= last; ++r) paintRow(p, r, r * rowHeight() - sv);
     if (m_dragging) paintLifted(p);
     if (m_hoverPush) paintPushPreview(p);
+    if (m_pendingPush >= 0) paintPushPending(p);
 }
 
 // The room a chip gives its name within `maxW`; 0 when not even "ab…" fits.
@@ -516,7 +518,7 @@ void CommitView::paintRow(QPainter &p, int slot, int y) {
     const qreal cy = y + rowHeight() / 2.0;
 
     const int rw = refsWidth();
-    const auto &refs = m_model->refs(slot); // labels stay: the branch still ends at the top slot
+    const QList<RefGroup> refs = refsShown(slot); // labels stay: the branch still ends at the top slot
     const int dw = dateWidth(), aw = authorWidth(), bw = blastWidth();
     const qreal right = w - dw - bw - aw - 12;
     qreal x = rw + gw + titleGap();
@@ -877,6 +879,67 @@ void CommitView::setPushTarget(const QString &remote, const QString &remoteID, i
     m_pushRemoteID = remoteID;
     m_pushAhead = ahead;
     viewport()->update();
+}
+
+void CommitView::setPendingPush(int depth) {
+    if (depth == m_pendingPush)
+        return;
+
+    m_pendingPush = depth;
+    if (!m_pulse) {
+        m_pulse = new QTimer(this);
+        m_pulse->setInterval(40);
+        connect(m_pulse, &QTimer::timeout, viewport(), qOverload<>(&QWidget::update));
+    }
+    m_pulseClock.start();
+    if (depth < 0)
+        m_pulse->stop();
+    else
+        m_pulse->start();
+    viewport()->update();
+}
+
+// While a push runs, the upstream's label leaves its commit for the one the
+// push sends it to, as it will be once the push is done.
+QList<RefGroup> CommitView::refsShown(int slot) const {
+    QList<RefGroup> refs = m_model->refs(slot);
+    const auto &chain = m_model->movable();
+    if (m_pendingPush < 0 || m_pendingPush >= int(chain.size()) || m_pushRemote.isEmpty() || !m_order.empty())
+        return refs;
+
+    const QString home = homeRemote(m_pushRemote), shortName = m_pushRemote.mid(home.size() + 1);
+    const int to = chain[m_pendingPush], from = m_model->indexOf(m_pushRemoteID);
+    if (to < 0 || to == from)
+        return refs;
+
+    if (slot == from) {
+        for (qsizetype i = refs.size() - 1; i >= 0; --i) {
+            if (refs[i].local && refs[i].remote && refs[i].name == shortName)
+                refs[i].remote = false;
+            else if (refs[i].remote && !refs[i].local && refs[i].name == m_pushRemote)
+                refs.removeAt(i);
+        }
+    } else if (slot == to) {
+        const auto it = std::find_if(refs.begin(), refs.end(), [&](const RefGroup &g) { return g.local && g.name == shortName; });
+        if (it != refs.end())
+            it->remote = true;
+        else
+            refs << RefGroup{m_pushRemote, false, true};
+    }
+
+    return refs;
+}
+
+// The commits a running push sends, tinted with a slow pulse.
+void CommitView::paintPushPending(QPainter &p) {
+    const auto &chain = m_model->movable();
+    const int i = m_pendingPush;
+    if (i >= int(chain.size()) || !m_order.empty())
+        return;
+
+    const int end = std::min(int(chain.size()), m_pushAhead), rh = rowHeight(), sv = verticalScrollBar()->value();
+    const qreal a = 0.06 + 0.06 * std::sin(m_pulseClock.elapsed() / 300.0);
+    for (int k = i; k < end; ++k) p.fillRect(QRect(0, chain[k] * rh - sv, viewport()->width(), rh), withAlpha(theme::accent, a));
 }
 
 int CommitView::pushCount(int slot) const {

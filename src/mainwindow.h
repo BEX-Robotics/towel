@@ -73,6 +73,7 @@ private:
     void addRefActions(QMenu *menu, const QString &id);
     void addMoveActions(QMenu *menu);
     void updatePushTarget();
+    void pushUpTo(const QString &id); // empty: the Push button, the whole branch
     int nextToPush(const QString &id) const;
     void addRewordHeader(QDialog *dlg, QVBoxLayout *v, const QString &id, bool pushed);
     void autoFetch(QPushButton *fetch);
@@ -153,6 +154,8 @@ private:
     QVariantMap m_openFile;
     QString m_openMode; // "" (commit file), "unstaged" or "staged"
     bool m_jumpOnHits = false;
+    QString m_pushRoot = {}; // the repository of the pending push
+    bool m_pushSettling = false; // a push ended well: the pending label goes with the next load
     int m_hitPos = -1;
     int m_idleTicks = 0;
     int m_zoomWheel = 0;

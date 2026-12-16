@@ -227,8 +227,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
     connect(m_repo, &Repo::diffChanged, this, [this] { m_diff->setDoc(&m_repo->diff(), m_repo->diffLoading()); });
     connect(m_repo, &Repo::diffLoadingChanged, this, [this] { m_diff->setDoc(&m_repo->diff(), m_repo->diffLoading()); });
     connect(m_repo, &Repo::opChanged, this, &MainWindow::updateOp);
+    connect(m_repo, &Repo::errorChanged, this, [this] { // a reload that fails leaves no history to settle a push on
+        if (m_pushSettling) m_commits->setPendingPush(-1);
+        m_pushSettling = false;
+    });
     connect(m_commits, &CommitView::menuRequested, this, &MainWindow::commitMenu);
-    connect(m_commits, &CommitView::pushRequested, this, [this](int row) { m_repo->pushPart(m_repo->commits()->idAt(row), false); });
+    connect(m_commits, &CommitView::pushRequested, this, [this](int row) { pushUpTo(m_repo->commits()->idAt(row)); });
     connect(m_commitPanel, &CommitPanel::stashRequested, this, &MainWindow::stashChanges);
     connect(m_commitPanel, &CommitPanel::resolveConflict, this, [this](const QString &path) {
         closeDiff();
@@ -483,7 +487,7 @@ QWidget *MainWindow::buildTopBar() {
     settingMenu(m_pull, "autoPull", QStringLiteral("Pull automatically when it only fast-forwards"), false);
     settingMenu(m_push, "pullBeforePush", QStringLiteral("Pull first without asking when the remote moved on"), false);
     connect(m_pull, &QPushButton::clicked, m_repo, &Repo::pull);
-    connect(m_push, &QPushButton::clicked, this, [this] { m_repo->push(false); });
+    connect(m_push, &QPushButton::clicked, this, [this] { pushUpTo(QString()); });
     connect(refresh, &QPushButton::clicked, m_repo, &Repo::refresh);
     for (auto *b : {m_fetch, m_pull, m_push, refresh}) h->addWidget(b);
     return bar;
@@ -526,6 +530,21 @@ QWidget *MainWindow::buildStatusStrip() {
 }
 
 void MainWindow::updateOp() {
+    if (!m_repo->opRunning() && !m_pushSettling && m_commits->pendingPush() >= 0) {
+        // after this op another may follow at once (a rebase, then the push): look once it has had the chance
+        QTimer::singleShot(0, this, [this] {
+            if (m_repo->opRunning() || m_pushSettling || m_commits->pendingPush() < 0)
+                return;
+
+            const QString label = m_repo->opLabel();
+            const bool pushed = label.startsWith(QLatin1String("Push")) || label.startsWith(QLatin1String("Force push"));
+            if (m_repo->opFailed() || !pushed || m_repo->opOutput().startsWith(QLatin1String("Cancelled")))
+                return m_commits->setPendingPush(-1);
+
+            m_pushSettling = true; // the label stays where it went until the history shows the push
+            m_repo->refresh();
+        });
+    }
     const bool active = m_repo->opRunning() || !m_repo->opLabel().isEmpty();
     m_strip->setVisible(active);
     if (!active) {
@@ -576,9 +595,36 @@ void MainWindow::updatePushTarget() {
     m_commits->setPushTarget(m_repo->upstream(), id, m_repo->ahead());
 }
 
+// The Push button (empty `id`), or a push up to `id`. The upstream's label
+// moves there at once and the commits sent pulse; a failed push puts it
+// back, a done one leaves it to the reload.
+void MainWindow::pushUpTo(const QString &id) {
+    if (m_repo->opRunning())
+        return;
+
+    CommitModel *model = m_repo->commits();
+    const std::vector<int> &chain = model->movable();
+    const auto it = id.isEmpty() ? chain.begin() : std::find(chain.begin(), chain.end(), model->indexOf(id));
+    const int depth = it == chain.end() ? -1 : int(it - chain.begin());
+    if (id.isEmpty())
+        m_repo->push(false);
+    else
+        m_repo->pushPart(id, false);
+    if (!m_repo->opRunning() || m_repo->upstream().isEmpty())
+        return;
+
+    m_pushSettling = false; // a reload still due from an earlier push must not take this one's label
+    m_pushRoot = m_repo->path();
+    m_commits->setPendingPush(depth);
+}
+
 void MainWindow::onLoaded() {
     setWindowTitle(m_repo->name() + QStringLiteral(" — Towel"));
     updatePushTarget();
+    if (m_pushSettling || m_repo->path() != m_pushRoot) { // done, or another repository is shown
+        m_pushSettling = false;
+        m_commits->setPendingPush(-1);
+    }
     pullIfOnlyBehind();
     m_tabs->showRepo(m_repo->path(), m_repo->name());
     {
@@ -991,7 +1037,7 @@ void MainWindow::addResetMenu(QMenu *menu, const QString &id) {
 // Push actions for an unpushed commit of the current branch.
 void MainWindow::addPushActions(QMenu *menu, const QString &id) {
     menu->addSeparator();
-    menu->addAction(QStringLiteral("Push up to here"), this, [this, id] { m_repo->pushPart(id, false); });
+    menu->addAction(QStringLiteral("Push up to here"), this, [this, id] { pushUpTo(id); });
     menu->addAction(QStringLiteral("Push only this commit"), this, [this, id] { m_repo->pushPart(id, true); });
 }
 
@@ -1566,7 +1612,7 @@ void MainWindow::demoStep(const QString &step) {
         squash(m_commits->selection());
     else if (step == QLatin1String("rebasego"))
         m_rebase->findChildren<QPushButton *>().last()->click();
-    else if (step.startsWith(QLatin1String("pushto:"))) m_repo->pushPart(arg, false);
+    else if (step.startsWith(QLatin1String("pushto:"))) pushUpTo(arg);
     else if (step.startsWith(QLatin1String("pushonly:"))) m_repo->pushPart(arg, true);
     else if (step.startsWith(QLatin1String("compare:"))) setCompare(arg); // full sha or WIP, as a Ctrl+click
     else if (step.startsWith(QLatin1String("hide:")) || step.startsWith(QLatin1String("solo:"))) // hide:refs/heads/x

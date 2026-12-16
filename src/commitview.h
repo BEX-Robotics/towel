@@ -1,6 +1,7 @@
 #pragma once
 #include "theme.h"
 #include <QAbstractScrollArea>
+#include <QElapsedTimer>
 
 class QTimer;
 class CommitModel;
@@ -29,6 +30,12 @@ public:
     // upstream ("origin/main"; empty: none), at commit `remoteID`, `ahead`
     // commits below HEAD.
     void setPushTarget(const QString &remote, const QString &remoteID, int ahead);
+
+    // A push is running up to the unpushed commit `depth` below the branch's
+    // tip: the upstream's label shows there at once and the commits it sends
+    // pulse, until cleared (-1). A depth, as a rebase before the push keeps it.
+    void setPendingPush(int depth);
+    int pendingPush() const { return m_pendingPush; }
 
 signals:
     void currentChanged(int row);
@@ -128,7 +135,12 @@ private:
     QRect pushButtonRect(int slot) const;
     void paintPushButton(QPainter &p, int slot, int y, const QColor &rowBg);
     void paintPushPreview(QPainter &p);
+    QList<RefGroup> refsShown(int slot) const; // the slot's labels, the upstream's moved to a pending push
+    void paintPushPending(QPainter &p);
     QString m_pushRemote, m_pushRemoteID;
+    int m_pendingPush = -1;
+    QTimer *m_pulse = 0;
+    QElapsedTimer m_pulseClock = {};
     int m_pushAhead = 0;
     bool m_hoverPush = false; // the mouse is on the button of the hovered row
     int m_compare = -1;
