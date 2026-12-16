@@ -75,6 +75,21 @@ set_target_properties(towel PROPERTIES
 
 install(TARGETS towel RUNTIME DESTINATION bin BUNDLE DESTINATION .)
 if(UNIX AND NOT APPLE)
-  install(FILES towel.desktop DESTINATION share/applications)
+  # The menu entry runs plain "towel" from a system prefix. From any other,
+  # such as --prefix ~/.local, it gets the full path: a desktop session's PATH
+  # often lacks ~/.local/bin (only login shells add it), and the menu would fail.
+  install(CODE "set(TOWEL_DESKTOP \"${CMAKE_CURRENT_SOURCE_DIR}/towel.desktop\")")
+  install(CODE [[
+    set(exec "towel")
+    if(NOT CMAKE_INSTALL_PREFIX MATCHES "^/(usr|usr/local|app)/?$")
+      set(exec "\"${CMAKE_INSTALL_PREFIX}/bin/towel\"") # quoted for spaces
+    endif()
+    file(READ "${TOWEL_DESKTOP}" entry)
+    string(REPLACE "Exec=towel " "Exec=${exec} " entry "${entry}")
+    set(dest "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/share/applications/towel.desktop")
+    message(STATUS "Installing: ${dest}")
+    file(WRITE "${dest}" "${entry}")
+    list(APPEND CMAKE_INSTALL_MANIFEST_FILES "${dest}") # for an uninstall from install_manifest.txt
+  ]])
   install(FILES icons/towel.svg DESTINATION share/icons/hicolor/scalable/apps)
 endif()

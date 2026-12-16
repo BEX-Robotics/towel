@@ -59,6 +59,7 @@ sudo apt install cmake ninja-build qt6-base-dev \
     libkf6syntaxhighlighting-dev libgit2-dev
 cmake -B build -G Ninja && cmake --build build
 ./build/towel /path/to/repo
+cmake --install build --prefix ~/.local   # optional: Towel in the app menu, for your user
 ```
 
 Install a `git-towel` symlink on your `PATH` to get `git towel`.
