@@ -536,7 +536,7 @@ void Repo::loadDetails(const QString &id) {
         m_details = d;
         emit detailsChanged();
     });
-    if (id == QLatin1String("WIP") || id.contains(QStringLiteral("..")))
+    if (id == QLatin1String("WIP") || id.contains(QStringLiteral("..")) || id.contains(QLatin1Char('+'))) // one commit only
         return;
 
     // a walk of the whole history: it gives up once another commit is selected

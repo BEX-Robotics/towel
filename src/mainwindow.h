@@ -43,7 +43,7 @@ public:
     bool historyRewriteRefused(const QString &tip, const QString &what, bool reorder = false); // reorder: a refused drop snaps back
     void squash(const QList<int> &rows);
     void rememberSelected(int row);
-    void showTogether(int newest, int oldest);
+    void showTogether(const QList<int> &rows);
     void rangeMenu(const QList<int> &rows, const QPoint &pos);
     void runDemo(); // dev aid: TOWEL_DEMO_* env vars
     void sendDemoKeys(const QString &keys);
@@ -123,6 +123,7 @@ private:
     QString m_selectedAuthor;
     int m_selectedRow = 0;
     QString m_compareWith; // Ctrl+clicked second commit (or WIP); empty when not comparing
+    QString shownTip() const;
     QString shownID() const; // the selected commit, or "older..newer" while comparing
     void setCompare(const QString &id);
     void onCurrentChanged(int row);
@@ -157,7 +158,7 @@ private:
     bool m_jumpOnHits = false;
     quint64 m_opSeq = 0; // counts ops started and finished: a "done" strip's timer closes only its own
     QString m_pushRoot = {}; // the repository of the pending push
-    QString m_together = {}; // "oldest^..newest" while commits are shown together (the details' id), else empty
+    QString m_together = {}; // while commits are shown together, the details' id: "oldest^..newest", or picked "C+B+A"; else empty
     bool m_pushSettling = false; // a push ended well: the pending label goes with the next load
     int m_hitPos = -1;
     int m_idleTicks = 0;

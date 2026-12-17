@@ -688,13 +688,17 @@ void DetailsPanel::showCompare(const QVariantMap &d) {
     showFiles(d, QStringLiteral("differs"), QStringLiteral("differ"));
 }
 
-// Several selected commits shown together (the menu's "Show their changes together").
+// Several selected commits shown together (the menu's "Show their changes together"),
+// a run of them or some picked with Ctrl+click.
 void DetailsPanel::showRange(const QVariantMap &d) {
     const QString from = d.value("from").toString(), to = d.value("to").toString();
     const int n = d.value("count").toInt();
     m_summary->setText(n > 0 ? QStringLiteral("%1 commit%2 together").arg(n).arg(n == 1 ? QString() : QStringLiteral("s")) : QStringLiteral("Changes together"));
-    const QString what = n > 0 || to == QLatin1String("WIP") ? QStringLiteral("All their changes as one diff.")
-                                                            : QStringLiteral("Not one line of history: the diff runs from before the older to the newer.");
+    QString what = n > 0 || to == QLatin1String("WIP") ? QStringLiteral("All their changes as one diff.")
+                                                      : QStringLiteral("Not one line of history: the diff runs from before the older to the newer.");
+    if (d.value("picked").toBool())
+        what = QStringLiteral("Their own changes put together as one diff; commits not selected are left out.");
+
     m_fullBody = QStringLiteral("oldest  %1  %2\nnewest  %3  %4\n\n%5 Click another commit to leave.")
                      .arg(shortId(from), d.value("fromSummary").toString(), to == QLatin1String("WIP") ? QStringLiteral("········") : shortId(to), d.value("toSummary").toString(), what);
     m_bodyOpen = true;

@@ -284,6 +284,13 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
             });
     });
     connect(m_commits, &CommitView::currentChanged, this, &MainWindow::onCurrentChanged);
+    connect(m_commits, &CommitView::pickedChanged, this, [this] { // a commit Ctrl+clicked out, the current one staying
+        if (m_together.isEmpty())
+            return;
+
+        m_together.clear();
+        m_detailsTimer->start();
+    });
 
     // commit panel
     connect(m_repo, &Repo::statusChanged, this, &MainWindow::onStatus);
@@ -315,7 +322,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
         }
     });
     connect(m_details, &DetailsPanel::openFile, this, [this](const QVariantMap &f) { showFile(f); });
-    connect(m_details, &DetailsPanel::fileMenu, this, [this](const QVariantMap &f, const QPoint &at) { fileMenu(f, at, shownID().section(QStringLiteral(".."), -1)); });
+    connect(m_details, &DetailsPanel::fileMenu, this, [this](const QVariantMap &f, const QPoint &at) { fileMenu(f, at, shownTip()); });
     connect(m_commitPanel, &CommitPanel::fileMenu, this, [this](const QVariantMap &f, const QPoint &at) { fileMenu(f, at, QStringLiteral("WIP")); });
     connect(m_diff, &DiffView::jumpTo, this, &MainWindow::jumpTo);
     connect(m_details, &DetailsPanel::jumpTo, this, &MainWindow::jumpTo);
@@ -667,9 +674,9 @@ void MainWindow::onLoaded() {
     m_commitPanel->setBranch(m_repo->detached() ? QString() : m_repo->head());
     const int with = m_compareWith.isEmpty() ? -1 : m_repo->commits()->indexOf(m_compareWith);
     if (with < 0 || with == i) m_compareWith.clear();
-    const QStringList ends = m_together.split(QStringLiteral("^.."));
-    if (!m_together.isEmpty() && (m_repo->commits()->indexOf(ends.value(0)) < 0 || m_repo->commits()->indexOf(ends.value(1)) < 0))
-        m_together.clear(); // an end was rewritten away
+    static const QRegularExpression parts(QStringLiteral("\\^\\.\\.|\\+"));
+    for (const QString &id : m_together.split(parts, Qt::SkipEmptyParts))
+        if (m_repo->commits()->indexOf(id) < 0) m_together.clear(); // rewritten away
 
     m_commits->setCompare(m_compareWith.isEmpty() ? -1 : with);
     const bool wip = m_selectedID == QLatin1String("WIP") && m_compareWith.isEmpty() && m_together.isEmpty();
@@ -742,6 +749,12 @@ void MainWindow::fileMenu(const QVariantMap &file, const QPoint &globalPos, cons
     menu.exec(globalPos);
 }
 
+// The newest commit of what the details show: of a comparison, of commits together.
+QString MainWindow::shownTip() const {
+    const QString id = shownID();
+    return id.contains(QLatin1Char('+')) ? id.section(QLatin1Char('+'), 0, 0) : id.section(QStringLiteral(".."), -1);
+}
+
 QString MainWindow::shownID() const {
     if (!m_together.isEmpty())
         return m_together;
@@ -752,15 +765,21 @@ QString MainWindow::shownID() const {
     return selectedOlder ? m_selectedID + QStringLiteral("..") + m_compareWith : m_compareWith + QStringLiteral("..") + m_selectedID;
 }
 
-// The changes of the commits from `oldest` to `newest` (rows), as one: from
-// before the oldest to the newest. Any other selection or click leaves it.
-void MainWindow::showTogether(int newest, int oldest) {
+// The changes of the selected commits (rows, newest first), as one: each
+// replayed alone, "C+B+A", so rows next to each other on different branches
+// bring nothing else in. With the uncommitted changes on top (a run of rows
+// from WIP down), from before the oldest to the working tree.
+// Any other selection or click leaves it.
+void MainWindow::showTogether(const QList<int> &rows) {
     const CommitModel *m = m_repo->commits();
-    if (m->idAt(oldest) == QLatin1String("WIP"))
+    if (m->idAt(rows.back()) == QLatin1String("WIP"))
         return;
 
+    QStringList ids = {};
+    for (const int r : rows) ids << m->idAt(r);
     m_detailsTimer->stop();
-    m_together = m->idAt(oldest) + QStringLiteral("^..") + m->idAt(newest);
+    const bool wip = ids.first() == QLatin1String("WIP");
+    m_together = wip ? ids.last() + QStringLiteral("^..WIP") : ids.join(QLatin1Char('+'));
     if (!m_openFile.isEmpty())
         closeDiff();
 
@@ -990,8 +1009,14 @@ void MainWindow::autoFetch(QPushButton *fetch) {
 // The menu for several commits selected together.
 void MainWindow::rangeMenu(const QList<int> &rows, const QPoint &pos) {
     QMenu menu(this);
-    const int newest = *std::min_element(rows.begin(), rows.end()), oldest = *std::max_element(rows.begin(), rows.end()); // rows run newest first
-    menu.addAction(QStringLiteral("Show their changes together"), this, [this, newest, oldest] { showTogether(newest, oldest); });
+
+    // uncommitted changes go together only with a run of commits right below them, not picked apart
+    const bool run = rows.size() == 1 + rows.back() - rows.front(), wip = m_repo->commits()->idAt(rows.front()) == QLatin1String("WIP");
+    menu.addAction(QStringLiteral("Show their changes together"), this, [this, rows] { showTogether(rows); })->setEnabled(run || !wip);
+    if (rows.size() == 2) {
+        const int other = rows.front() == m_repo->commits()->indexOf(m_selectedID) ? rows.back() : rows.front();
+        menu.addAction(QStringLiteral("Compare these two"), this, [this, other] { setCompare(m_repo->commits()->idAt(other)); });
+    }
     menu.addSeparator();
     const std::vector<int> &chain = m_repo->commits()->movable();
     std::vector<int> at;
@@ -1032,11 +1057,6 @@ void MainWindow::commitMenu(int row, const QPoint &pos) {
 
     const QList<int> rows = m_commits->selection();
     if (rows.size() > 1) return rangeMenu(rows, pos);
-
-    // two commits Ctrl+clicked are a selection too
-    const int with = m_compareWith.isEmpty() ? -1 : m_repo->commits()->indexOf(m_compareWith), cur = rows.value(0, -1);
-    if (with >= 0 && cur >= 0 && (row == with || row == cur))
-        return rangeMenu({std::min(cur, with), std::max(cur, with)}, pos);
 
     // Most likely first: push an unpushed commit, then rewrite it, then apply it
     // elsewhere; moving HEAD or adding refs is rarer, and copying goes last.
@@ -1687,7 +1707,7 @@ void MainWindow::demoStep(const QString &step) {
         m_conflict->saveNow();
     else if (step.startsWith(QLatin1String("palette:"))) // palette:text opens it with text typed
         m_palette->open(paletteCommands(), arg);
-    else if (step.startsWith(QLatin1String("blame:"))) showBlame({{"path", arg}}, shownID().section(QStringLiteral(".."), -1));
+    else if (step.startsWith(QLatin1String("blame:"))) showBlame({{"path", arg}}, shownTip());
     else if (step.startsWith(QLatin1String("pick:")))
         gitThen(QStringLiteral("Cherry-pick"), {QStringLiteral("cherry-pick"), arg}, {}, {}, {}, QStringLiteral("cherry-pick"));
     else if (step.startsWith(QLatin1String("mixed:")))

@@ -83,6 +83,7 @@ CommitView::CommitView(CommitModel *model, QWidget *parent) : QAbstractScrollAre
     connect(m_model, &CommitModel::reset, this, [this] {
         m_compare = -1; // rows moved; MainWindow sets it again
         m_anchor = -1;
+        m_picked.clear();
         if (const int added = m_dragging || m_pressSlot >= 0 ? chainAddedOnTop() : -1; added >= 0) {
             carryDrag(added);
             return;
@@ -262,8 +263,9 @@ void CommitView::setCurrent(int row, bool ensureVisible) {
         else if (top + rowHeight() > sv + h)
             verticalScrollBar()->setValue(top + rowHeight() - h);
     }
-    if (!m_extending && m_anchor >= 0) {
+    if (!m_extending && (m_anchor >= 0 || !m_picked.isEmpty())) {
         m_anchor = -1;
+        m_picked.clear();
         viewport()->update();
     }
     if (row == m_current) return;
@@ -274,6 +276,7 @@ void CommitView::setCurrent(int row, bool ensureVisible) {
 
 // Shift+click, Shift+Up/Down: the selection runs from where it started to `row`.
 void CommitView::extendTo(int row) {
+    m_picked.clear();
     if (m_anchor < 0) m_anchor = m_current;
     m_extending = true;
     setCurrent(row);
@@ -281,7 +284,33 @@ void CommitView::extendTo(int row) {
     viewport()->update();
 }
 
+// Ctrl+click: `row` in or out of the selection, which starts from what was
+// selected (the current commit, or a Shift range). The commit clicked in
+// becomes the current one; one clicked out hands that to the last picked.
+void CommitView::togglePicked(int row) {
+    if (m_picked.isEmpty()) m_picked = selection();
+    m_anchor = -1;
+    const bool in = m_picked.removeAll(row) > 0;
+    if (!in)
+        m_picked << row;
+
+    const int to = !in ? row : row == m_current && !m_picked.isEmpty() ? m_picked.last() : m_current;
+    if (m_picked.size() < 2)
+        m_picked.clear();
+
+    m_extending = true;
+    setCurrent(to, false);
+    m_extending = false;
+    viewport()->update();
+    emit pickedChanged();
+}
+
 QList<int> CommitView::selection() const {
+    if (!m_picked.isEmpty()) {
+        QList<int> rows = m_picked;
+        std::sort(rows.begin(), rows.end(), [this](int a, int b) { return slotOf(a) < slotOf(b); });
+        return rows;
+    }
     if (m_anchor < 0 || m_anchor == m_current || m_current < 0) return {m_current};
     const int a = slotOf(m_anchor), b = slotOf(m_current);
     QList<int> rows;
@@ -290,6 +319,9 @@ QList<int> CommitView::selection() const {
 }
 
 bool CommitView::selected(int slot) const {
+    if (!m_picked.isEmpty())
+        return m_picked.contains(contentAt(slot));
+
     if (m_anchor < 0 || m_current < 0) return false;
     const int a = slotOf(m_anchor), b = slotOf(m_current);
     return slot >= std::min(a, b) && slot <= std::max(a, b);
@@ -726,6 +758,7 @@ void CommitView::startDrag() {
     if (m_order.empty()) m_order = m_model->movable();
     m_beforeDrag = m_order;
     m_anchor = -1;
+    m_picked.clear();
     m_dragAt = chainIndex(m_pressSlot);
     m_grab = m_pressY - (m_pressSlot * rowHeight() - verticalScrollBar()->value());
     m_dragging = true;
@@ -853,12 +886,8 @@ void CommitView::mousePressEvent(QMouseEvent *e) {
 
     const int r = contentAt(slot);
     if (e->modifiers() & Qt::ControlModifier) {
-        if (m_anchor >= 0) { // a comparison is of two commits, not of a range
-            m_anchor = -1;
-            viewport()->update();
-        }
-        if (r != m_current) emit compareRequested(r);
-        return;
+        if (m_compare >= 0) emit compareRequested(-1);
+        return togglePicked(r);
     }
     if (e->modifiers() & Qt::ShiftModifier) return extendTo(r);
     m_pressSlot = slot;

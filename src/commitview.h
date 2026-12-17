@@ -18,7 +18,7 @@ public:
     int current() const { return m_current; }
     void setCurrent(int row, bool ensureVisible = true);
     void extendTo(int row);       // the selection from where it started to `row`
-    QList<int> selection() const; // rows selected, newest first; the current one alone when no range
+    QList<int> selection() const; // rows selected (a Shift range or Ctrl+clicked ones), newest first; else the current one
     void setCompare(int row); // the second commit of a comparison, outlined; -1 for none
     void endReorder();        // after the rebase that applied a reorder: show history as it is
     bool canMove(int delta) const; // the selected commit can go one place up (-1) or down (1) among the unpushed ones
@@ -39,8 +39,9 @@ public:
 
 signals:
     void currentChanged(int row);
+    void pickedChanged(); // a Ctrl+click changed the selection
     void menuRequested(int row, const QPoint &globalPos);
-    void compareRequested(int row); // Ctrl+click; -1 when a plain click ends the comparison
+    void compareRequested(int row); // -1: a click ends the comparison the menu started
     void pushRequested(int row);    // the hover button: push the branch up to this commit
 
     // A commit dropped in a new place: rebase onto `base` (empty: the root) with `ids`, newest
@@ -110,6 +111,7 @@ private:
     void dragTo(int y);
     void endDrag(bool keep); // keep: the order it reached, else the one before it
     bool selected(int slot) const;
+    void togglePicked(int row);
     void applyOrder();
     std::vector<int> m_order; // content row per slot while a reorder is made or applied, else empty
     std::vector<int> m_beforeDrag;
@@ -127,6 +129,7 @@ private:
     CommitModel *m_model;
     int m_current = -1;
     int m_anchor = -1;       // where a Shift-selection started; -1: none
+    QList<int> m_picked;     // rows Ctrl+clicked into the selection, the current one among them; empty: none
     bool m_extending = false; // setCurrent keeps the selection
     int m_hover = -1;
 

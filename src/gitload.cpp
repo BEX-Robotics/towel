@@ -1,5 +1,6 @@
 #include "gitload.h"
 #include "gitutil.h"
+#include <git2/sys/errors.h>
 #include <git2/sys/mempack.h>
 #include <git2/sys/odb_backend.h>
 
@@ -217,6 +218,59 @@ bool parentTree(GTree &tree, git_repository *r, const QString &id) {
     return git_commit_parentcount(c) == 0 || (!git_commit_parent(p.out(), c, 0) && !git_commit_tree(tree.out(), p));
 }
 
+// "C+B+A" (newest first): what commits A, B and C change put together alone,
+// the ones between them left out. Each is replayed in memory onto the tree
+// before the oldest, as a cherry-pick would; nothing is written to the repo.
+int pickedDiff(git_diff **out, git_repository *r, const QString &id, git_diff_options *o) {
+    QStringList ids = id.split(QLatin1Char('+'));
+    std::reverse(ids.begin(), ids.end());
+    GPtr<git_odb, git_odb_free> odb;
+    git_odb_backend *mem = nullptr;
+    if (git_repository_odb(odb.out(), r) || git_mempack_new(&mem))
+        return -1;
+
+    if (git_odb_add_backend(odb, mem, 1000)) {
+        mem->free(mem);
+        return -1;
+    }
+    GTree base = {}, ours = {};
+    if (!parentTree(base, r, ids.first()))
+        return -1;
+
+    git_oid tree = {};
+    GPtr<git_treebuilder, git_treebuilder_free> empty; // before a root commit: the empty tree
+    if (base.p)
+        tree = *git_tree_id(base);
+    else if (git_treebuilder_new(empty.out(), r, nullptr) || git_treebuilder_write(&tree, empty))
+        return -1;
+
+    for (const QString &sha : ids) {
+        GCommit c = {}, parent = {};
+        GTree theirs = {}, ancestor = {};
+        GPtr<git_index, git_index_free> index;
+        git_oid oid = {};
+        if (git_tree_lookup(ours.out(), r, &tree) || git_oid_fromstr(&oid, sha.toLatin1().constData()) || git_commit_lookup(c.out(), r, &oid) || git_commit_tree(theirs.out(), c))
+            return -1;
+
+        if (git_commit_parentcount(c) && (git_commit_parent(parent.out(), c, 0) || git_commit_tree(ancestor.out(), parent)))
+            return -1;
+
+        if (git_merge_trees(index.out(), r, ancestor, ours, theirs, nullptr))
+            return -1;
+
+        if (git_index_has_conflicts(index)) {
+            git_error_set_str(GIT_ERROR_MERGE, "These commits conflict when put together without the ones between them.");
+            return -1;
+        }
+        if (git_index_write_tree_to(&tree, index, r))
+            return -1;
+    }
+    if (git_tree_lookup(ours.out(), r, &tree))
+        return -1;
+
+    return git_diff_tree_to_tree(out, r, base, ours, o);
+}
+
 // "A..B": from commit A to commit B, or to the working tree when B is WIP.
 // "A^..B": from before A, so a range of commits A to B together.
 int compareDiff(git_diff **out, git_repository *r, const QString &id, git_diff_options *o) {
@@ -235,6 +289,9 @@ int compareDiff(git_diff **out, git_repository *r, const QString &id, git_diff_o
 }
 
 int makeDiff(git_diff **out, git_repository *r, const QString &id, git_diff_options *o) {
+    if (id.contains(QLatin1Char('+')))
+        return pickedDiff(out, r, id, o);
+
     int rc;
     if (id == QLatin1String("WIP:staged") || id == QLatin1String("WIP:unstaged")) {
         git_index *idx = nullptr;
@@ -341,6 +398,23 @@ QVariantMap rangeInfo(QVariantMap out, git_repository *r, const QString &oldest,
     git_oid next;
     while (!git_revwalk_next(&next, walk) && count < 100000) ++count;
     out["count"] = count;
+    return out;
+}
+
+// Picked commits "C+B+A" shown together: both ends' summaries and how many.
+QVariantMap pickedInfo(QVariantMap out, git_repository *r, const QString &id) {
+    const QStringList ids = id.split(QLatin1Char('+'));
+    out["compare"] = true;
+    out["range"] = true;
+    out["picked"] = true;
+    out["count"] = int(ids.size());
+    out["from"] = ids.last();
+    out["to"] = ids.first();
+    for (const auto &[key, sha] : {std::pair{"fromSummary", ids.last()}, std::pair{"toSummary", ids.first()}}) {
+        git_oid oid = {};
+        GCommit c = {};
+        if (!git_oid_fromstr(&oid, sha.toLatin1().constData()) && !git_commit_lookup(c.out(), r, &oid)) out[key] = u8(git_commit_summary(c));
+    }
     return out;
 }
 
@@ -840,6 +914,7 @@ QVariantMap details(const QString &root, const QString &id) {
     out["del"] = totalDel;
     out["id"] = id;
     if (id.contains(QStringLiteral(".."))) return compareInfo(out, r, id);
+    if (id.contains(QLatin1Char('+'))) return pickedInfo(out, r, id);
     if (id == QLatin1String("WIP")) {
         out["wip"] = true;
         out["summary"] = QStringLiteral("Uncommitted changes");

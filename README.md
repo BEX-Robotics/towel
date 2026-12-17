@@ -14,7 +14,8 @@ engine: under 100 MB resident with a 12,700-commit repository open, and history 
 - **Commit graph**: colored lanes, avatars (GitHub / Gravatar), branch and tag pills,
   and a size icon per commit, from a pencil for a one-liner to a nuke for a sweeping change
 - **Diffs**: unified or split, hunks or full file, word-level marks, syntax highlighting,
-  image diffs; Ctrl+click a second commit to **compare** any two
+  image diffs; select commits (Ctrl+click, Shift+click) and right-click to see **their changes
+  together** or to **compare** two
 - **Blame and file history**: right-click a file; click a blamed line to jump to its commit
 - **Search** by message, author, SHA or branch, or `code:text` and `file:path` across history
 - **Commit**: stage files or hunks, amend, stash, edit messages; **undo** for anything that
@@ -73,8 +74,7 @@ Install a `git-towel` symlink on your `PATH` to get `git towel`.
 | Esc | close diff |
 | Alt+↑ / Alt+↓ | previous / next file in the diff |
 | F5 / Ctrl+R | refresh (also automatic when the window regains focus) |
-| Ctrl+click | compare with the selected commit; two unpushed neighbours: right-click either to squash them |
-| Shift+click | select a range (right-click it to squash) |
+| Ctrl+click, Shift+click | select commits, or a range; right-click: their changes together, compare two, squash |
 | drag, Ctrl+Shift+↑ / ↓ | reorder unpushed commits (Ctrl+Z undoes) |
 | Ctrl+Shift+P / F1 | command palette |
 | Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+W | next / previous repository tab, close tab |
