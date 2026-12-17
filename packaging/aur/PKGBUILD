@@ -1,6 +1,6 @@
 # Maintainer: Pavel <47280405+pavel-teramips@users.noreply.github.com>
 pkgname=towel
-pkgver=0.4.0
+pkgver=0.5.0
 pkgrel=1
 pkgdesc="Fast, native git client (Qt 6 + libgit2, no Electron)"
 arch=('x86_64' 'aarch64')
@@ -9,7 +9,7 @@ license=('GPL-3.0-or-later')
 depends=('qt6-base' 'syntax-highlighting' 'libgit2' 'git' 'gcc-libs' 'glibc' 'hicolor-icon-theme')
 makedepends=('cmake' 'ninja')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('65eeeeabb60da4aca07e708dac1b035ea2abaf073277d344063300e47c0da19b')
+sha256sums=('14bc8b6ba07ceadc924dc088a87f95981b84922237c11f56d0c27dc748e1456d')
 
 build() {
   cmake -B build -S "$pkgname-$pkgver" -G Ninja \

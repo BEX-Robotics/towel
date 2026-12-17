@@ -1,6 +1,6 @@
 pkgbase = towel
 	pkgdesc = Fast, native git client (Qt 6 + libgit2, no Electron)
-	pkgver = 0.4.0
+	pkgver = 0.5.0
 	pkgrel = 1
 	url = https://github.com/BEX-Robotics/towel
 	arch = x86_64
@@ -15,7 +15,7 @@ pkgbase = towel
 	depends = gcc-libs
 	depends = glibc
 	depends = hicolor-icon-theme
-	source = towel-0.4.0.tar.gz::https://github.com/BEX-Robotics/towel/archive/refs/tags/v0.4.0.tar.gz
-	sha256sums = 65eeeeabb60da4aca07e708dac1b035ea2abaf073277d344063300e47c0da19b
+	source = towel-0.5.0.tar.gz::https://github.com/BEX-Robotics/towel/archive/refs/tags/v0.5.0.tar.gz
+	sha256sums = 14bc8b6ba07ceadc924dc088a87f95981b84922237c11f56d0c27dc748e1456d
 
 pkgname = towel
