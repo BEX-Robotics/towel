@@ -1622,7 +1622,7 @@ void MainWindow::runDemo() {
     });
 }
 
-// One step of TOWEL_DEMO_SCRIPT, as listed in CLAUDE.md.
+// One step of TOWEL_DEMO_SCRIPT (a dev aid: TOWEL_DEMO_SCRIPT="stage:a.txt;key:j" runs steps 900 ms apart).
 void MainWindow::demoStep(const QString &step) {
     const QString arg = step.section(QLatin1Char(':'), 1);
     if (step.startsWith(QLatin1String("stage:")))

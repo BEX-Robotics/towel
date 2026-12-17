@@ -1,4 +1,4 @@
-# Commit panel (design, reviewed with Fable 2026-11-19)
+# Commit panel (design, 2026-11-19)
 
 ## Layout
 Selecting the WIP row turns the right panel into the commit panel:
