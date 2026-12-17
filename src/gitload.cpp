@@ -753,6 +753,7 @@ QVariantMap details(const QString &root, const QString &id) {
 
     git_diff_options o;
     git_diff_options_init(&o, GIT_DIFF_OPTIONS_VERSION);
+    o.flags |= GIT_DIFF_INDENT_HEURISTIC; // as git diff: an added function comes whole, with its doc comment and brace
     GDiff diff;
     if (makeDiff(diff.out(), r, id, &o) != 0) return {{"error", gitErr()}};
 
@@ -901,6 +902,7 @@ DiffData fileDiff(const QString &root, const QString &id, const QString &path, c
     }
     git_diff_options o;
     git_diff_options_init(&o, GIT_DIFF_OPTIONS_VERSION);
+    o.flags |= GIT_DIFF_INDENT_HEURISTIC; // as git diff: an added function comes whole, with its doc comment and brace
     o.context_lines = full ? 1000000 : 3;
     o.flags |= GIT_DIFF_DISABLE_PATHSPEC_MATCH;
     QByteArray p1 = path.toUtf8(), p2 = oldPath.toUtf8();
@@ -989,6 +991,7 @@ QByteArray partialPatch(const QString &root, bool staged, const QString &path, c
     // same engine and options as the displayed diff, so line numbers match
     git_diff_options o;
     git_diff_options_init(&o, GIT_DIFF_OPTIONS_VERSION);
+    o.flags |= GIT_DIFF_INDENT_HEURISTIC; // as git diff: an added function comes whole, with its doc comment and brace
     o.context_lines = 3;
     o.flags |= GIT_DIFF_DISABLE_PATHSPEC_MATCH;
     QByteArray p1 = path.toUtf8();
