@@ -63,6 +63,14 @@
     <category>RevisionControl</category>
   </categories>
   <releases>
+    <release version="0.5.0" date="2026-12-18">
+      <description>
+        <p>A light look as well as the dark one, following the desktop and
+        switching with it, or picked under "Look" in the command palette.
+        An edited line now pairs with the new line that resembles it, so an
+        added comment no longer takes its place in a diff.</p>
+      </description>
+    </release>
     <release version="0.4.0" date="2026-12-17">
       <description>
         <p>Diffs easier on the eyes: an edited line is a faint tint and only the
