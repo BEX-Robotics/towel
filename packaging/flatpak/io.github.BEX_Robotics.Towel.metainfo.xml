@@ -63,6 +63,11 @@
     <category>RevisionControl</category>
   </categories>
   <releases>
+    <release version="0.3.3" date="2026-12-17">
+      <description>
+        <p>The same as 0.3.2, built again from the tidied repository history.</p>
+      </description>
+    </release>
     <release version="0.3.2" date="2026-12-16">
       <description>
         <p>A push shows at once: the remote's label moves and the commits sent pulse.
