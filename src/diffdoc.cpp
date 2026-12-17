@@ -112,8 +112,9 @@ bool changedRanges(const QString &a, const QString &b, Ranges &ra, Ranges &rb) {
     return longest > 0 && common * 10 >= longest * 3;
 }
 
-// Each removed line paired with the added one in its place: 'w' when only the
-// whitespace differs, 'm' with marks when the edit is readable as one.
+// Each removed line paired with the next added line that reads as its edit,
+// within a few lines, in order: 'w' when only the whitespace differs, 'm'
+// with marks. An added comment line in between does not take its place.
 void markEdits(DocHunk &h) {
     const size_t n = h.lines.size();
     size_t i = 0;
@@ -126,15 +127,23 @@ void markEdits(DocHunk &h) {
         while (j < n && h.lines[j].t == '-') ++j;
         size_t k = j;
         while (k < n && h.lines[k].t == '+') ++k;
-        for (size_t p = 0; p < std::min(j - i, k - j); ++p) {
-            DocLine &was = h.lines[i + p], &now = h.lines[j + p];
-            Ranges ra, rb;
-            if (was.text.simplified() == now.text.simplified())
-                was.tone = now.tone = 'w';
-            else if (changedRanges(was.text, now.text, ra, rb)) {
+        size_t next = j; // added lines before it are taken or passed over
+        for (size_t d = i; d < j; ++d) {
+            DocLine &was = h.lines[d];
+            for (size_t a = next; a < std::min(k, next + 8); ++a) {
+                DocLine &now = h.lines[a];
+                Ranges ra, rb;
+                const bool spaces = was.text.simplified() == now.text.simplified();
+                if (!spaces && !changedRanges(was.text, now.text, ra, rb))
+                    continue;
+
+                was.tone = now.tone = spaces ? 'w' : 'm';
                 was.marks = std::move(ra);
                 now.marks = std::move(rb);
-                was.tone = now.tone = 'm';
+                was.pair = int(a);
+                now.pair = int(d);
+                next = a + 1;
+                break;
             }
         }
         i = std::max(k, i + 1);

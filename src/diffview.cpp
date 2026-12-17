@@ -402,9 +402,7 @@ void DiffArea::rebuildRows() {
                 while (j < n && h.lines[j].t == '-') ++j;
                 size_t k = j;
                 while (k < n && h.lines[k].t == '+') ++k;
-                const size_t nd = j - i, na = k - j;
-                for (size_t p = 0; p < std::max(nd, na); ++p)
-                    m_rows.push_back({2, p < nd ? &h.lines[i + p] : nullptr, p < na ? &h.lines[j + p] : nullptr, nullptr});
+                addSplitRows(h, i, j, k);
                 i = std::max(k, i + 1);
             }
         }
@@ -413,9 +411,32 @@ void DiffArea::rebuildRows() {
     relayout();
 }
 
-// Unified rows of a hunk. A removed line paired with its edit (DocLine::tone
-// 'm' or 'w') shows right above it, so the eye compares neighbours; lines
-// removed or added whole keep their blocks, removed first.
+// Split rows of removed lines [i, j) and added [j, k): a pair (DocLine::pair)
+// side by side; the lines between pairs beside each other as they come.
+void DiffArea::addSplitRows(const DocHunk &h, size_t i, size_t j, size_t k) {
+    std::vector<const DocLine *> dels; // removed whole, waiting for the next pair
+    size_t a = j;                      // the first added line not shown yet
+    auto flush = [&](size_t upTo) {
+        const size_t rows = std::max(dels.size(), upTo - a);
+        for (size_t r = 0; r < rows; ++r) m_rows.push_back({2, r < dels.size() ? dels[r] : nullptr, a + r < upTo ? &h.lines[a + r] : nullptr, nullptr});
+        a = upTo;
+        dels.clear();
+    };
+    for (size_t d = i; d < j; ++d) {
+        const DocLine &was = h.lines[d];
+        if (was.pair < 0) {
+            dels.push_back(&was);
+            continue;
+        }
+        flush(size_t(was.pair));
+        m_rows.push_back({2, &was, &h.lines[a++], nullptr});
+    }
+    flush(k);
+}
+
+// Unified rows of a hunk. A removed line paired with its edit (DocLine::pair)
+// shows right above it, so the eye compares neighbours; lines removed or
+// added whole keep their blocks, removed first, before the next pair.
 void DiffArea::addUnifiedRows(const DocHunk &h) {
     const size_t n = h.lines.size();
     auto push = [&](const DocLine &l) { m_rows.push_back({l.t == ' ' ? 1 : 2, &l, nullptr, nullptr}); };
@@ -429,28 +450,24 @@ void DiffArea::addUnifiedRows(const DocHunk &h) {
         while (j < n && h.lines[j].t == '-') ++j;
         size_t k = j;
         while (k < n && h.lines[k].t == '+') ++k;
-        std::vector<const DocLine *> dels, adds; // waiting: not an edit pair
-        auto flush = [&] {
+        std::vector<const DocLine *> dels; // removed whole, waiting for the next pair
+        size_t a = j;                      // the first added line not shown yet
+        auto flush = [&](size_t upTo) {
             for (const DocLine *l : dels) push(*l);
-            for (const DocLine *l : adds) push(*l);
             dels.clear();
-            adds.clear();
+            for (; a < upTo; ++a) push(h.lines[a]);
         };
-        const size_t pairs = std::min(j - i, k - j);
-        for (size_t p = 0; p < pairs; ++p) {
-            const DocLine &was = h.lines[i + p], &now = h.lines[j + p];
-            if (was.tone == 'm' || was.tone == 'w') {
-                flush();
-                push(was);
-                push(now);
-            } else {
+        for (size_t d = i; d < j; ++d) {
+            const DocLine &was = h.lines[d];
+            if (was.pair < 0) {
                 dels.push_back(&was);
-                adds.push_back(&now);
+                continue;
             }
+            flush(size_t(was.pair));
+            push(was);
+            push(h.lines[a++]);
         }
-        for (size_t p = i + pairs; p < j; ++p) dels.push_back(&h.lines[p]);
-        for (size_t p = j + pairs; p < k; ++p) adds.push_back(&h.lines[p]);
-        flush();
+        flush(k);
         i = std::max(k, i + 1);
     }
 }

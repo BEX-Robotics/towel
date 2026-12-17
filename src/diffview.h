@@ -57,6 +57,7 @@ private:
     };
     void rebuildRows();
     void addUnifiedRows(const DocHunk &h);
+    void addSplitRows(const DocHunk &h, size_t i, size_t j, size_t k);
     void buildUnits();
     int unitAtRow(int row) const;
     int rowAtY(int y) const;

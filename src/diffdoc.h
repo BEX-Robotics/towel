@@ -23,6 +23,7 @@ struct DocLine {
     // how a changed line changed: 0 added or removed, 'm' edited (paired with a line
     // on the other side, `marks` say where), 'w' only its whitespace, 'v' moved here or away
     char tone = 0;
+    int pair = -1; // 'm' and 'w': the index in its hunk of the line on the other side
 };
 
 struct DocHunk {
