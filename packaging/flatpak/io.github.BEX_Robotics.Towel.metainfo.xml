@@ -63,6 +63,16 @@
     <category>RevisionControl</category>
   </categories>
   <releases>
+    <release version="0.4.0" date="2026-12-17">
+      <description>
+        <p>Diffs easier on the eyes: an edited line is a faint tint and only the
+        characters that changed are strong; re-indented lines are grey and moved
+        blocks violet; each edited line sits right above its new version; hunks
+        follow the code, as git diff cuts them. "View all" shows every file of a
+        change in one view. Ctrl+click selects any number of commits, and the
+        right-click menu shows their changes together, compares two, or squashes.</p>
+      </description>
+    </release>
     <release version="0.3.3" date="2026-12-17">
       <description>
         <p>The same as 0.3.2, built again from the tidied repository history.</p>
