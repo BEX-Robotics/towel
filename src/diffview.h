@@ -55,6 +55,7 @@ private:
         QSet<int> del, add;
     };
     void rebuildRows();
+    void addUnifiedRows(const DocHunk &h);
     void buildUnits();
     int unitAtRow(int row) const;
     int rowAtY(int y) const;

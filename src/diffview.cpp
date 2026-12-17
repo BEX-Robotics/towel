@@ -388,7 +388,7 @@ void DiffArea::rebuildRows() {
             m_rows.push_back({0, nullptr, nullptr, &h.header});
             const size_t n = h.lines.size();
             if (!m_split) {
-                for (const DocLine &l : h.lines) m_rows.push_back({l.t == ' ' ? 1 : 2, &l, nullptr, nullptr});
+                addUnifiedRows(h);
                 continue;
             }
             size_t i = 0;
@@ -411,6 +411,48 @@ void DiffArea::rebuildRows() {
     }
     buildUnits();
     relayout();
+}
+
+// Unified rows of a hunk. A removed line paired with its edit (DocLine::tone
+// 'm' or 'w') shows right above it, so the eye compares neighbours; lines
+// removed or added whole keep their blocks, removed first.
+void DiffArea::addUnifiedRows(const DocHunk &h) {
+    const size_t n = h.lines.size();
+    auto push = [&](const DocLine &l) { m_rows.push_back({l.t == ' ' ? 1 : 2, &l, nullptr, nullptr}); };
+    size_t i = 0;
+    while (i < n) {
+        if (h.lines[i].t != '-') {
+            push(h.lines[i++]);
+            continue;
+        }
+        size_t j = i;
+        while (j < n && h.lines[j].t == '-') ++j;
+        size_t k = j;
+        while (k < n && h.lines[k].t == '+') ++k;
+        std::vector<const DocLine *> dels, adds; // waiting: not an edit pair
+        auto flush = [&] {
+            for (const DocLine *l : dels) push(*l);
+            for (const DocLine *l : adds) push(*l);
+            dels.clear();
+            adds.clear();
+        };
+        const size_t pairs = std::min(j - i, k - j);
+        for (size_t p = 0; p < pairs; ++p) {
+            const DocLine &was = h.lines[i + p], &now = h.lines[j + p];
+            if (was.tone == 'm' || was.tone == 'w') {
+                flush();
+                push(was);
+                push(now);
+            } else {
+                dels.push_back(&was);
+                adds.push_back(&now);
+            }
+        }
+        for (size_t p = i + pairs; p < j; ++p) dels.push_back(&h.lines[p]);
+        for (size_t p = j + pairs; p < k; ++p) adds.push_back(&h.lines[p]);
+        flush();
+        i = std::max(k, i + 1);
+    }
 }
 
 std::vector<int> DiffArea::breaks(const QString &text, int cols) {
