@@ -207,11 +207,25 @@ bool commitTree(GTree &tree, git_repository *r, const QString &id) {
     return !git_oid_fromstr(&oid, id.toLatin1().constData()) && !git_commit_lookup(c.out(), r, &oid) && !git_commit_tree(tree.out(), c);
 }
 
+// The tree before commit `id`: its first parent's; none (empty) for a root commit.
+bool parentTree(GTree &tree, git_repository *r, const QString &id) {
+    git_oid oid = {};
+    GCommit c, p;
+    if (git_oid_fromstr(&oid, id.toLatin1().constData()) || git_commit_lookup(c.out(), r, &oid))
+        return false;
+
+    return git_commit_parentcount(c) == 0 || (!git_commit_parent(p.out(), c, 0) && !git_commit_tree(tree.out(), p));
+}
+
 // "A..B": from commit A to commit B, or to the working tree when B is WIP.
+// "A^..B": from before A, so a range of commits A to B together.
 int compareDiff(git_diff **out, git_repository *r, const QString &id, git_diff_options *o) {
     const QString from = id.section(QStringLiteral(".."), 0, 0), to = id.section(QStringLiteral(".."), 1);
     GTree a, b;
-    if (!commitTree(a, r, from)) return -1;
+    const bool before = from.endsWith(QLatin1Char('^'));
+    if (!(before ? parentTree(a, r, from.chopped(1)) : commitTree(a, r, from)))
+        return -1;
+
     if (to == QLatin1String("WIP")) {
         o->flags |= GIT_DIFF_INCLUDE_UNTRACKED | GIT_DIFF_RECURSE_UNTRACKED_DIRS | GIT_DIFF_SHOW_UNTRACKED_CONTENT;
         return git_diff_tree_to_workdir_with_index(out, r, a, o);
@@ -298,6 +312,38 @@ QString reflow(const QString &text) {
     return out.join(QLatin1Char('\n')).trimmed();
 }
 
+// A range "A^..B" of commits shown together: both ends' summaries and how many
+// commits it holds (those B has that A's parent has not).
+QVariantMap rangeInfo(QVariantMap out, git_repository *r, const QString &oldest, const QString &newest) {
+    out["range"] = true;
+    out["from"] = oldest;
+    for (const auto &[key, sha] : {std::pair{"fromSummary", oldest}, std::pair{"toSummary", newest}}) {
+        git_oid oid = {};
+        GCommit c = {};
+        if (sha == QLatin1String("WIP"))
+            out[key] = QStringLiteral("Uncommitted changes");
+        else if (!git_oid_fromstr(&oid, sha.toLatin1().constData()) && !git_commit_lookup(c.out(), r, &oid))
+            out[key] = u8(git_commit_summary(c));
+    }
+    GWalk walk = {};
+    git_oid o = {}, n = {};
+    GCommit c = {};
+    if (newest == QLatin1String("WIP") || git_oid_fromstr(&n, newest.toLatin1().constData()) || git_oid_fromstr(&o, oldest.toLatin1().constData())
+        || git_revwalk_new(walk.out(), r) || git_revwalk_push(walk, &n) || git_commit_lookup(c.out(), r, &o))
+        return out;
+
+    // not one line of history (Ctrl+clicked on two branches): the diff runs between them, no count
+    if (!git_oid_equal(&n, &o) && git_graph_descendant_of(r, &n, &o) != 1)
+        return out;
+
+    for (unsigned i = 0; i < git_commit_parentcount(c); ++i) git_revwalk_hide(walk, git_commit_parent_id(c, i));
+    int count = 0;
+    git_oid next;
+    while (!git_revwalk_next(&next, walk) && count < 100000) ++count;
+    out["count"] = count;
+    return out;
+}
+
 // What the details panel says about a comparison "A..B" besides its files:
 // both ends' summaries and how many commits each has that the other lacks.
 QVariantMap compareInfo(QVariantMap out, git_repository *r, const QString &id) {
@@ -311,6 +357,9 @@ QVariantMap compareInfo(QVariantMap out, git_repository *r, const QString &id) {
     out["compare"] = true;
     out["from"] = from;
     out["to"] = to;
+    if (from.endsWith(QLatin1Char('^')))
+        return rangeInfo(out, r, from.chopped(1), to);
+
     out["fromSummary"] = summary(from, &a);
     if (to == QLatin1String("WIP")) {
         out["toSummary"] = QStringLiteral("Uncommitted changes");
@@ -481,6 +530,7 @@ QVariantList worktreeList(git_repository *repo, const QString &root) {
         git_strarray_dispose(&names);
         return {};
     }
+
     // the main working tree: its git folder is the common one, which need not sit at <tree>/.git
     // (a submodule's lives in the superproject, --separate-git-dir puts it anywhere)
     GRepo mainRepo;
@@ -498,7 +548,6 @@ QVariantList worktreeList(git_repository *repo, const QString &root) {
         out << worktreeEntry(path, root, ok ? wtRepo.get() : 0);
     }
     git_strarray_dispose(&names);
-
     return out;
 }
 

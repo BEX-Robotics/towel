@@ -667,8 +667,12 @@ void MainWindow::onLoaded() {
     m_commitPanel->setBranch(m_repo->detached() ? QString() : m_repo->head());
     const int with = m_compareWith.isEmpty() ? -1 : m_repo->commits()->indexOf(m_compareWith);
     if (with < 0 || with == i) m_compareWith.clear();
+    const QStringList ends = m_together.split(QStringLiteral("^.."));
+    if (!m_together.isEmpty() && (m_repo->commits()->indexOf(ends.value(0)) < 0 || m_repo->commits()->indexOf(ends.value(1)) < 0))
+        m_together.clear(); // an end was rewritten away
+
     m_commits->setCompare(m_compareWith.isEmpty() ? -1 : with);
-    const bool wip = m_selectedID == QLatin1String("WIP") && m_compareWith.isEmpty();
+    const bool wip = m_selectedID == QLatin1String("WIP") && m_compareWith.isEmpty() && m_together.isEmpty();
     m_right->setCurrentWidget(wip ? static_cast<QWidget *>(m_commitPanel) : m_details);
     if (wip)
         m_repo->loadStatus();
@@ -698,6 +702,7 @@ void MainWindow::onCurrentChanged(int row) {
     m_selectedID = id;
     rememberSelected(row);
     m_compareWith.clear();
+    m_together.clear();
     m_commits->setCompare(-1);
     if (!m_openFile.isEmpty()) closeDiff();
     if (id == QLatin1String("WIP")) {
@@ -738,16 +743,36 @@ void MainWindow::fileMenu(const QVariantMap &file, const QPoint &globalPos, cons
 }
 
 QString MainWindow::shownID() const {
+    if (!m_together.isEmpty())
+        return m_together;
+
     if (m_compareWith.isEmpty()) return m_selectedID;
     const CommitModel *m = m_repo->commits();
     const bool selectedOlder = m->indexOf(m_selectedID) > m->indexOf(m_compareWith); // rows run newest first
     return selectedOlder ? m_selectedID + QStringLiteral("..") + m_compareWith : m_compareWith + QStringLiteral("..") + m_selectedID;
 }
 
+// The changes of the commits from `oldest` to `newest` (rows), as one: from
+// before the oldest to the newest. Any other selection or click leaves it.
+void MainWindow::showTogether(int newest, int oldest) {
+    const CommitModel *m = m_repo->commits();
+    if (m->idAt(oldest) == QLatin1String("WIP"))
+        return;
+
+    m_detailsTimer->stop();
+    m_together = m->idAt(oldest) + QStringLiteral("^..") + m->idAt(newest);
+    if (!m_openFile.isEmpty())
+        closeDiff();
+
+    m_right->setCurrentWidget(m_details);
+    m_repo->loadDetails(shownID());
+}
+
 // Ctrl+click: the files that differ between the selected commit and `id`
 // (the working tree for WIP); an empty id goes back to the selected commit.
 void MainWindow::setCompare(const QString &id) {
     if (id == m_compareWith || id == m_selectedID) return;
+    m_together.clear();
     m_detailsTimer->stop(); // a click just before would load the single commit over this
     m_compareWith = id;
     m_commits->setCompare(id.isEmpty() ? -1 : m_repo->commits()->indexOf(id));
@@ -965,6 +990,9 @@ void MainWindow::autoFetch(QPushButton *fetch) {
 // The menu for several commits selected together.
 void MainWindow::rangeMenu(const QList<int> &rows, const QPoint &pos) {
     QMenu menu(this);
+    const int newest = *std::min_element(rows.begin(), rows.end()), oldest = *std::max_element(rows.begin(), rows.end()); // rows run newest first
+    menu.addAction(QStringLiteral("Show their changes together"), this, [this, newest, oldest] { showTogether(newest, oldest); });
+    menu.addSeparator();
     const std::vector<int> &chain = m_repo->commits()->movable();
     std::vector<int> at;
     for (const int r : rows)
@@ -1005,15 +1033,10 @@ void MainWindow::commitMenu(int row, const QPoint &pos) {
     const QList<int> rows = m_commits->selection();
     if (rows.size() > 1) return rangeMenu(rows, pos);
 
-    // two commits Ctrl+clicked, next to each other among the unpushed ones, are a
-    // selection to the menu too, to squash; any other pair gets the one commit's menu
+    // two commits Ctrl+clicked are a selection too
     const int with = m_compareWith.isEmpty() ? -1 : m_repo->commits()->indexOf(m_compareWith), cur = rows.value(0, -1);
-    if (with >= 0 && cur >= 0 && (row == with || row == cur)) {
-        const std::vector<int> &chain = m_repo->commits()->movable();
-        const auto a = std::find(chain.begin(), chain.end(), cur), b = std::find(chain.begin(), chain.end(), with);
-        if (a != chain.end() && b != chain.end() && std::abs(a - b) == 1) return rangeMenu({std::min(cur, with), std::max(cur, with)}, pos);
-        if (row != cur) m_commits->setCurrent(row, false); // the menu acts on the current commit
-    }
+    if (with >= 0 && cur >= 0 && (row == with || row == cur))
+        return rangeMenu({std::min(cur, with), std::max(cur, with)}, pos);
 
     // Most likely first: push an unpushed commit, then rewrite it, then apply it
     // elsewhere; moving HEAD or adding refs is rarer, and copying goes last.
@@ -1356,6 +1379,7 @@ void MainWindow::switchRepo(const QString &path) {
         m_tabs->loadFailed();
         const QString what = m_repo->opRunning() ? QStringLiteral("\"%1\"").arg(m_repo->opLabel()) : QStringLiteral("staging");
         QTimer::singleShot(0, this, [this, what] { QMessageBox::information(this, QStringLiteral("Busy"), QStringLiteral("Wait for %1 to finish first.").arg(what)); });
+
         return;
     }
     if (!m_repo->openingOther()) m_tabSelection.insert(m_repo->path(), m_selectedID); // what is shown, not a switch still loading
@@ -1363,6 +1387,7 @@ void MainWindow::switchRepo(const QString &path) {
     m_palette->hide();                                                                  // its commands were the old repository's
     m_selectedID = m_tabSelection.value(path);
     m_compareWith.clear();
+    m_together.clear();
     closeDiff();
     m_repo->open(path);
 }

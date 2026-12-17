@@ -144,6 +144,7 @@ protected:
 private:
     QPushButton *shaChip(QWidget *parent);
     void showBody();
+    void showRange(const QVariantMap &d);
     void showCompare(const QVariantMap &d);
     void showFiles(const QVariantMap &d, const QString &one, const QString &many);
     QString m_fullBody;

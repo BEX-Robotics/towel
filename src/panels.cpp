@@ -667,6 +667,9 @@ void DetailsPanel::showCompare(const QVariantMap &d) {
     m_edit->hide();
     const QString from = d.value("from").toString(), to = d.value("to").toString();
     const bool wip = to == QLatin1String("WIP");
+    if (d.value("range").toBool())
+        return showRange(d);
+
     m_summary->setText(wip ? QStringLiteral("Comparing with the working tree") : QStringLiteral("Comparing two commits"));
     QString body = QStringLiteral("from  %1  %2\nto      %3  %4").arg(shortId(from), d.value("fromSummary").toString(),
         wip ? QStringLiteral("········") : shortId(to), d.value("toSummary").toString());
@@ -683,6 +686,21 @@ void DetailsPanel::showCompare(const QVariantMap &d) {
     showBody();
     m_more->hide();
     showFiles(d, QStringLiteral("differs"), QStringLiteral("differ"));
+}
+
+// Several selected commits shown together (the menu's "Show their changes together").
+void DetailsPanel::showRange(const QVariantMap &d) {
+    const QString from = d.value("from").toString(), to = d.value("to").toString();
+    const int n = d.value("count").toInt();
+    m_summary->setText(n > 0 ? QStringLiteral("%1 commit%2 together").arg(n).arg(n == 1 ? QString() : QStringLiteral("s")) : QStringLiteral("Changes together"));
+    const QString what = n > 0 || to == QLatin1String("WIP") ? QStringLiteral("All their changes as one diff.")
+                                                            : QStringLiteral("Not one line of history: the diff runs from before the older to the newer.");
+    m_fullBody = QStringLiteral("oldest  %1  %2\nnewest  %3  %4\n\n%5 Click another commit to leave.")
+                     .arg(shortId(from), d.value("fromSummary").toString(), to == QLatin1String("WIP") ? QStringLiteral("········") : shortId(to), d.value("toSummary").toString(), what);
+    m_bodyOpen = true;
+    showBody();
+    m_more->hide();
+    showFiles(d, QStringLiteral("changed"), QStringLiteral("changed"));
 }
 
 void DetailsPanel::showFiles(const QVariantMap &d, const QString &one, const QString &many) {
