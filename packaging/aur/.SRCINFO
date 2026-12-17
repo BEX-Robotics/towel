@@ -16,6 +16,6 @@ pkgbase = towel
 	depends = glibc
 	depends = hicolor-icon-theme
 	source = towel-0.3.2.tar.gz::https://github.com/BEX-Robotics/towel/archive/refs/tags/v0.3.2.tar.gz
-	sha256sums = 67afddbac4a1aa4f2b2f411b277c569ded7fe802826c92e7a01039f6c89ccd81
+	sha256sums = ca79d352a1d9e1abb9d4b8f1cbf7c684111591b5a03f38e72b7d5ec5da278731
 
 pkgname = towel

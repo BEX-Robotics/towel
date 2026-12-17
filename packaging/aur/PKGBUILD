@@ -9,7 +9,7 @@ license=('GPL-3.0-or-later')
 depends=('qt6-base' 'syntax-highlighting' 'libgit2' 'git' 'gcc-libs' 'glibc' 'hicolor-icon-theme')
 makedepends=('cmake' 'ninja')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('67afddbac4a1aa4f2b2f411b277c569ded7fe802826c92e7a01039f6c89ccd81')
+sha256sums=('ca79d352a1d9e1abb9d4b8f1cbf7c684111591b5a03f38e72b7d5ec5da278731')
 
 build() {
   cmake -B build -S "$pkgname-$pkgver" -G Ninja \
