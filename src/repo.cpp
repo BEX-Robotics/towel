@@ -295,6 +295,8 @@ QStringList rebaseTodo(const QVariantList &items, const QDir &dir) {
         needAmend = groupMsg != it.value("original").toString().trimmed();
     }
     closeGroup();
+    if (todo.isEmpty()) todo << QStringLiteral("noop"); // every commit dropped: an empty plan would make git do nothing
+
     return todo;
 }
 
@@ -777,6 +779,95 @@ int Repo::rewordState(const QString &id) {
     return out.trimmed().isEmpty() ? 1 : 2;
 }
 
+// A copy of commit `id` with `tree` (its own when empty) and `message` (its own
+// when empty): same parents, author and date. The new id; empty, with `err`, on failure.
+QString recommit(const QString &root, const QString &id, const QString &tree, const QString &message, QString *err) {
+    GRepo r = {};
+    GCommit c = {};
+    git_oid oid = {};
+    if (!openRepo(r, root) || git_oid_fromstr(&oid, id.toLatin1().constData()) != 0 || git_commit_lookup(c.out(), r, &oid) != 0) {
+        *err = gitErr();
+        return {};
+    }
+    const git_signature *a = git_commit_author(c);
+    const int off = a->when.offset;
+    const QString date = QStringLiteral("@%1 %2%3%4")
+                             .arg(a->when.time)
+                             .arg(off < 0 ? QLatin1Char('-') : QLatin1Char('+'))
+                             .arg(qAbs(off) / 60, 2, 10, QLatin1Char('0'))
+                             .arg(qAbs(off) % 60, 2, 10, QLatin1Char('0'));
+    QStringList args{QStringLiteral("commit-tree"), tree.isEmpty() ? oidStr(git_commit_tree_id(c)) : tree};
+    for (unsigned i = 0; i < git_commit_parentcount(c); ++i) args << QStringLiteral("-p") << oidStr(git_commit_parent_id(c, i));
+    QProcessEnvironment env = gitEnv();
+    env.insert(QStringLiteral("GIT_AUTHOR_NAME"), u8(a->name));
+    env.insert(QStringLiteral("GIT_AUTHOR_EMAIL"), u8(a->email));
+    env.insert(QStringLiteral("GIT_AUTHOR_DATE"), date);
+    const QByteArray msg = message.isEmpty() ? QByteArray(git_commit_message(c)) : message.toUtf8();
+    if (gitSync(root, args, err, msg, env) != 0)
+        return {};
+
+    return err->section(QLatin1Char('\n'), -1).trimmed();
+}
+
+// An unpushed commit without part of its change: `patch` applied to its tree
+// with `flags` (--reverse: taken out), a new commit with that tree, its
+// message, author and date, and the commits above it replayed on top. Undo
+// puts it back.
+void Repo::rewriteCommit(const QString &id, const QByteArray &patch, const QStringList &flags, const QString &label) {
+    if (m_opRunning || m_path.isEmpty() || patch.isEmpty()) return;
+    const QString root = m_path;
+    journalBegin(label, QStringLiteral("--keep"));
+    setOp(true, label, QString(), false);
+    struct Result {
+        bool done = false, clash = false; // clash: done, but the uncommitted edits did not go back cleanly
+        QString text = {};
+    };
+    QtConcurrent::run([root, id, patch, flags]() -> Result {
+        // the commit's tree, changed, in an index of its own: the real one is left alone
+        QString gitDir, out;
+        gitSync(root, {QStringLiteral("rev-parse"), QStringLiteral("--absolute-git-dir")}, &gitDir);
+        const QString index = gitDir.trimmed() + QStringLiteral("/towel-rewrite-index");
+        QProcessEnvironment env = gitEnv();
+        env.insert(QStringLiteral("GIT_INDEX_FILE"), index);
+        const QStringList apply = QStringList{QStringLiteral("apply"), QStringLiteral("--cached"), QStringLiteral("--whitespace=nowarn")} + flags + QStringList{QStringLiteral("-")};
+        QFile::remove(index);
+        const bool built = gitSync(root, {QStringLiteral("read-tree"), id}, &out, {}, env) == 0 && gitSync(root, apply, &out, patch, env) == 0
+            && gitSync(root, {QStringLiteral("write-tree")}, &out, {}, env) == 0;
+        QFile::remove(index);
+        if (!built)
+            return {false, false, QStringLiteral("That change no longer fits the commit; nothing was changed.\n") + out};
+
+        const QString newID = recommit(root, id, out.trimmed(), {}, &out);
+        if (newID.isEmpty())
+            return {false, false, out};
+
+        // the branch moves onto the new commit, the ones above replayed; the files follow
+        if (gitSync(root, {QStringLiteral("rebase"), QStringLiteral("--rebase-merges"), QStringLiteral("--autostash"), QStringLiteral("--onto"), newID, id}, &out) != 0) {
+            QString ignored = {};
+            gitSync(root, {QStringLiteral("rebase"), QStringLiteral("--abort")}, &ignored);
+            return {false, false, QStringLiteral("Could not replay the later commits on it, nothing was changed.\n") + out};
+        }
+        if (out.contains(QLatin1String("Applying autostash resulted in conflicts")))
+            return {true, true, QStringLiteral("Taken out of the commit, but your uncommitted edits clashed with it when put back: "
+                                               "the file has conflict markers, and the edits are safe in the stash (git stash list). "
+                                               "Resolve or stash the edits before Undo puts the commit back.")};
+
+        return {true, false, QStringLiteral("Taken out of the commit; Undo puts it back.")};
+    }).then(this, [this, label](const Result &res) {
+        setOp(false, label, res.text, !res.done || res.clash);
+        journalEnd(res.done);
+        emit opFinished(res.done);
+        refresh();
+    });
+}
+
+// `patch` applied to the working files with `flags` (--reverse: a change undone
+// there), left uncommitted.
+void Repo::applyToFiles(const QByteArray &patch, const QStringList &flags, const QString &label) {
+    if (patch.isEmpty()) return;
+    runGit(label, QStringList{QStringLiteral("apply"), QStringLiteral("--whitespace=nowarn")} + flags + QStringList{QStringLiteral("-")}, patch);
+}
+
 void Repo::reword(const QString &id, const QString &message, const std::function<void(bool)> &done) {
     if (m_opRunning || m_path.isEmpty()) return;
     const QString root = m_path;
@@ -787,37 +878,19 @@ void Repo::reword(const QString &id, const QString &message, const std::function
     setOp(true, QStringLiteral("Edit commit message"), QString(), false);
 
     QtConcurrent::run([root, id, msg]() -> QPair<bool, QString> {
-        // 1. read the original commit
-        GRepo r;
-        if (!openRepo(r, root)) return {false, gitErr()};
-        git_oid oid;
-        if (git_oid_fromstr(&oid, id.toLatin1().constData()) != 0) return {false, QStringLiteral("bad commit id")};
-        GCommit c;
-        if (git_commit_lookup(c.out(), r, &oid) != 0) return {false, gitErr()};
-        const git_signature *a = git_commit_author(c);
-        const int off = a->when.offset;
-        const QString date = QStringLiteral("@%1 %2%3%4")
-                                 .arg(a->when.time)
-                                 .arg(off < 0 ? QLatin1Char('-') : QLatin1Char('+'))
-                                 .arg(qAbs(off) / 60, 2, 10, QLatin1Char('0'))
-                                 .arg(qAbs(off) % 60, 2, 10, QLatin1Char('0'));
-        QStringList args{QStringLiteral("commit-tree"), oidStr(git_commit_tree_id(c))};
-        for (unsigned i = 0; i < git_commit_parentcount(c); ++i) args << QStringLiteral("-p") << oidStr(git_commit_parent_id(c, i));
-        QProcessEnvironment env = gitEnv();
-        env.insert(QStringLiteral("GIT_AUTHOR_NAME"), u8(a->name));
-        env.insert(QStringLiteral("GIT_AUTHOR_EMAIL"), u8(a->email));
-        env.insert(QStringLiteral("GIT_AUTHOR_DATE"), date);
-
+        GRepo r = {};
+        git_oid oid = {};
+        if (!openRepo(r, root) || git_oid_fromstr(&oid, id.toLatin1().constData()) != 0) return {false, gitErr()};
         GRef head;
         bool isHead = false;
         if (git_repository_head(head.out(), r) == 0 && git_reference_target(head)) isHead = git_oid_equal(git_reference_target(head), &oid);
 
-        // 2. same tree, parents and author, new message
+        // same tree, parents and author, new message
         QString out;
-        if (gitSync(root, args, &out, msg.toUtf8(), env) != 0) return {false, out};
-        const QString newID = out.section(QLatin1Char('\n'), -1).trimmed();
+        const QString newID = recommit(root, id, {}, msg, &out);
+        if (newID.isEmpty()) return {false, out};
 
-        // 3. move the branch (HEAD) or replay the commits above it
+        // then move the branch (HEAD) or replay the commits above it
         if (isHead) {
             if (gitSync(root, {QStringLiteral("update-ref"), QStringLiteral("-m"), QStringLiteral("towel: reword"), QStringLiteral("HEAD"), newID, id}, &out) != 0)
                 return {false, out};
@@ -882,7 +955,7 @@ void Repo::applyLines(const QStringList &paths, bool staged, const QSet<int> &se
     const bool hasHead = m_hasHead;
     m_indexQueue.append({{}, {}, [=](QStringList &args, QByteArray &input, QString &err) {
                              bool whole = false;
-                             input = gitload::partialPatch(root, staged, path, selDel, selAdd, &err, &whole);
+                             input = gitload::partialPatch(root, staged ? QStringLiteral("WIP:staged") : QStringLiteral("WIP:unstaged"), path, {}, selDel, selAdd, staged, &err, &whole);
                              if (whole) { // new, deleted, renamed or binary: the whole file
                                  input = pathspecs(paths);
                                  if (!staged)

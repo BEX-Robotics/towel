@@ -228,6 +228,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
     connect(m_repo, &Repo::diffLoadingChanged, this, [this] { m_diff->setDoc(&m_repo->diff(), m_repo->diffLoading()); });
     connect(m_repo, &Repo::opChanged, this, &MainWindow::updateOp);
     connect(theme::Look::instance(), &theme::Look::changed, this, &MainWindow::onLook);
+    connect(m_diff->area(), &DiffArea::revertRequested, this, &MainWindow::revertChange);
     connect(m_repo, &Repo::errorChanged, this, [this] { // a reload that fails leaves no history to settle a push on
         if (m_pushSettling) m_commits->setPendingPush(-1);
         m_pushSettling = false;
@@ -829,6 +830,7 @@ void MainWindow::showBlame(const QVariantMap &f, const QString &id) {
     m_openFile = f;
     m_openMode.clear();
     m_blameID = id;
+    m_diff->area()->setRevert(DiffArea::Revert::None);
     m_details->setOpenPath(id == QLatin1String("WIP") ? QString() : path);
     m_commitPanel->setOpenFile(QString(), QString());
     m_diff->area()->setStaging(0);
@@ -859,8 +861,68 @@ void MainWindow::showFile(const QVariantMap &f, const QString &mode) {
     loadOpenFile(mode.isEmpty() ? shownID() : QStringLiteral("WIP:") + mode);
 }
 
+// What undoing part of the diff `id` means: an unpushed commit of the branch
+// loses it (rewritten), a pushed one or commits together get it undone in the
+// working files, uncommitted changes are discarded; staged ones, and anything
+// with uncommitted changes mixed in, offer nothing (unstage, or pick one).
+DiffArea::Revert MainWindow::revertMode(const QString &id) const {
+    const CommitModel *m = m_repo->commits();
+    if (id == QLatin1String("WIP:unstaged"))
+        return DiffArea::Revert::Discard;
+
+    if (id.startsWith(QLatin1String("WIP")) || id.contains(QLatin1String("WIP")))
+        return DiffArea::Revert::None;
+
+    const std::vector<int> &chain = m->movable();
+    if (const int row = m->indexOf(id); row >= 0 && std::find(chain.begin(), chain.end(), row) != chain.end())
+        return DiffArea::Revert::TakeOut;
+
+    return DiffArea::Revert::InFiles;
+}
+
+// A right-click in the diff: the change asked for, undone as revertMode says.
+void MainWindow::revertChange(const RevertWhat &w) {
+    const DiffArea::Revert mode = revertMode(m_revertID);
+    if (mode == DiffArea::Revert::None || m_repo->opRunning())
+        return;
+
+    QString err = {};
+    QByteArray patch = {};
+    const bool edit = w.newNo >= 0; // one change inside a line: put back as written, forward
+    const QStringList flags{edit ? QStringLiteral("--unidiff-zero") : QStringLiteral("--reverse")};
+    bool whole = w.whole;
+    if (edit)
+        patch = gitload::lineEditPatch(m_repo->path(), m_revertID, w.path, w.oldPath, w.oldNo, w.newNo, w.run, &err);
+    else if (!whole)
+        patch = gitload::partialPatch(m_repo->path(), m_revertID, w.path, w.oldPath, w.del, w.add, true, &err, &whole);
+    if (whole && !w.whole) // some lines of a new, deleted, renamed or binary file: never the whole of it unasked (partialPatch gave none)
+        err = QStringLiteral("Only this file's whole change can be undone (it is new, deleted, renamed or binary).");
+    else if (whole)
+        patch = gitload::filePatch(m_repo->path(), m_revertID, w.path, w.oldPath, &err);
+    if (patch.isEmpty()) {
+        QMessageBox::information(this, QStringLiteral("Revert"), err.isEmpty() ? QStringLiteral("Nothing to undo there.") : err);
+        return;
+    }
+    const QString file = QFileInfo(w.path).fileName();
+    if (mode == DiffArea::Revert::TakeOut) {
+        const QString tip = m_repo->commits()->idAt(m_repo->commits()->movable().front()); // the branch as shown
+        if (!historyRewriteRefused(tip, QStringLiteral("Take out of the commit")))
+            m_repo->rewriteCommit(m_revertID, patch, flags, QStringLiteral("Take %1 out of %2").arg(w.what, shortId(m_revertID)));
+        return;
+    }
+    if (mode == DiffArea::Revert::Discard) {
+        const auto sure = QMessageBox::question(this, QStringLiteral("Discard"),
+            QStringLiteral("Discard %1 in %2? Uncommitted work cannot be recovered.").arg(w.what, file));
+        if (sure != QMessageBox::Yes)
+            return;
+    }
+    m_repo->applyToFiles(patch, flags, (mode == DiffArea::Revert::Discard ? QStringLiteral("Discard %1 in %2") : QStringLiteral("Revert %1 in %2")).arg(w.what, file));
+}
+
 // The open file's diff at `id`; "all" in m_openFile: every file of the change.
 void MainWindow::loadOpenFile(const QString &id) {
+    m_revertID = id;
+    m_diff->area()->setRevert(revertMode(id));
     if (m_openFile.value("all").toBool())
         m_repo->loadAllDiffs(id, m_full);
     else
@@ -1063,6 +1125,26 @@ void MainWindow::rangeMenu(const QList<int> &rows, const QPoint &pos) {
     menu.exec(pos);
 }
 
+// An unpushed commit taken out of the branch: the commits above it are picked
+// again without it. Undo puts it back.
+void MainWindow::cancelCommit(const QString &id) {
+    CommitModel *model = m_repo->commits();
+    const std::vector<int> &chain = model->movable();
+    const auto it = std::find(chain.begin(), chain.end(), model->indexOf(id)); // found again: a reload may have moved its row
+    if (it == chain.end())
+        return;
+
+    const int at = int(it - chain.begin());
+    const QString base = at + 1 < int(chain.size()) ? model->idAt(chain[at + 1]) : model->movableBase();
+    const QString tip = model->idAt(chain.front());
+    if (historyRewriteRefused(tip, QStringLiteral("Cancel commit")))
+        return;
+
+    QVariantList items = {};
+    for (int i = 0; i <= at; ++i) items << QVariantMap{{"id", model->idAt(chain[i])}, {"action", i == at ? "drop" : "pick"}};
+    m_repo->rebase(base, items, {}, {});
+}
+
 void MainWindow::commitMenu(int row, const QPoint &pos) {
     const QString id = m_repo->commits()->idAt(row);
     if (id.isEmpty()) return;
@@ -1102,9 +1184,14 @@ void MainWindow::commitMenu(int row, const QPoint &pos) {
         menu.addAction(QStringLiteral("Cherry-pick onto current branch"), this, [this, id, shortID] {
             gitThen(QStringLiteral("Cherry-pick ") + shortID, {QStringLiteral("cherry-pick"), id}, {}, {}, {}, QStringLiteral("cherry-pick"));
         });
-    menu.addAction(QStringLiteral("Revert (new commit that undoes it)"), this, [this, id, shortID] {
-        gitThen(QStringLiteral("Revert ") + shortID, {QStringLiteral("revert"), QStringLiteral("--no-edit"), id}, {}, {}, {}, QStringLiteral("revert"));
-    });
+    // an unpushed commit can still be taken out; a pushed one is undone by a new commit
+    const std::vector<int> &chain = m_repo->commits()->movable();
+    if (std::find(chain.begin(), chain.end(), row) != chain.end())
+        menu.addAction(QStringLiteral("Cancel commit (take it out of the branch)"), this, [this, id] { cancelCommit(id); });
+    else
+        menu.addAction(QStringLiteral("Revert (new commit that undoes it)"), this, [this, id, shortID] {
+            gitThen(QStringLiteral("Revert ") + shortID, {QStringLiteral("revert"), QStringLiteral("--no-edit"), id}, {}, {}, {}, QStringLiteral("revert"));
+        });
     if (!onHead && !m_repo->branch().isEmpty()) addResetMenu(&menu, id);
     addRefActions(&menu, id);
     menu.addSeparator();

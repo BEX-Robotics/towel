@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 // Pure functions that read a repository. They open their own libgit2 handle,
 // so they are safe to run on worker threads.
 #include "data.h"
@@ -40,8 +41,11 @@ WorkStatus workStatus(const QString &root);
 // (reverse=true, mode "staged"). selDel / selAdd hold old / new line numbers.
 // Empty result + *err set on failure; *wholeFile set when partial staging is not
 // possible (untracked, renamed, binary) and the caller should stage the file.
-QByteArray partialPatch(const QString &root, bool staged, const QString &path, const QSet<int> &selDel,
-    const QSet<int> &selAdd, QString *err, bool *wholeFile);
+QByteArray partialPatch(const QString &root, const QString &id, const QString &path, const QString &oldPath, const QSet<int> &selDel,
+    const QSet<int> &selAdd, bool reverse, QString *err, bool *wholeFile); // reverse: the new side is the one git checks
+QByteArray filePatch(const QString &root, const QString &id, const QString &path, const QString &oldPath, QString *err); // a file's whole change
+QByteArray lineEditPatch(const QString &root, const QString &id, const QString &path, const QString &oldPath, int oldNo, int newNo, const std::array<int, 4> &run,
+    QString *err); // one change inside an edited line put back
 QByteArray imageBytes(const QString &root, const QString &spec); // "blob/<oid>" or "file/<relpath>"
 
 // A rebase that picks `ids` (newest first) onto `base` (empty: the root),

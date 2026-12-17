@@ -279,6 +279,93 @@ int DiffArea::blameAt(int row) const {
     return line >= 0 && line < int(of.size()) ? of[line] : -1;
 }
 
+// The menu's words for undoing `thing` here.
+QString DiffArea::revertLabel(const QString &thing) const {
+    switch (m_revert) {
+    case Revert::TakeOut: return QStringLiteral("Take %1 out of the commit").arg(thing);
+    case Revert::InFiles: return QStringLiteral("Revert %1, in your files").arg(thing);
+    case Revert::Discard: return QStringLiteral("Discard %1…").arg(thing);
+    case Revert::None: break;
+    }
+    return {};
+}
+
+// The one change inside an edited line under `pos` (row `row`), if any: which
+// run of DocLine::runs, and the two lines' numbers.
+bool DiffArea::editAt(int row, QPoint pos, RevertWhat *out) const {
+    const Row &r = m_rows[row];
+    const bool right = m_split && pos.x() >= viewport()->width() / 2;
+    const DocLine *l = m_split ? (right ? r.b : r.a) : r.a;
+    if (!l || l->t == ' ' || l->tone != 'm' || l->pair < 0 || !r.hunk)
+        return false;
+
+    const int x0 = m_split && right ? viewport()->width() / 2 : 0;
+    const int textX = m_split ? x0 + numberWidth() + 8 : x0 + 2 * numberWidth() + 22;
+    int col = int((pos.x() - textX + horizontalScrollBar()->value()) / m_cw);
+    if (m_wrap || m_split) { // wrapped: the visual line's first column, no horizontal scroll
+        const std::vector<int> b = breaks(l->text, m_cols);
+        const int v = std::clamp((pos.y() - (m_y[row] - verticalScrollBar()->value()) - 1) / m_lh, 0, int(b.size()) - 1);
+        col = b[size_t(v)] + int((pos.x() - textX) / m_cw);
+    }
+    const DocLine &now = l->t == '+' ? *l : r.hunk->lines[size_t(l->pair)];
+    const DocLine &was = l->t == '-' ? *l : r.hunk->lines[size_t(l->pair)];
+    const int side = l->t == '+' ? 2 : 0; // the run's start on this line's side
+    for (const auto &run : now.runs) {
+        const int s = run[side], e = run[side + 1];
+        if (!(col >= s && col < e) && !(s == e && (col == s || col == s - 1)))
+            continue;
+
+        auto quote = [](QString t) { return QStringLiteral("\u201c%1\u201d").arg(t.size() > 30 ? t.left(29) + QStringLiteral("\u2026") : t); }; // “” …
+        const QString old = was.text.mid(run[0], run[1] - run[0]), now_ = now.text.mid(run[2], run[3] - run[2]);
+        out->what = now_.isEmpty() ? QStringLiteral("the removal of ") + quote(old)
+            : old.isEmpty()       ? QStringLiteral("the insertion of ") + quote(now_)
+                                  : quote(old) + QStringLiteral(" \u2192 ") + quote(now_); // →
+        out->oldNo = was.o;
+        out->newNo = now.n;
+        out->run = run;
+
+        return true;
+    }
+    return false;
+}
+
+// Right-click: undo the change under the mouse, from the smallest: one change
+// inside a line, the selected lines, the block, the whole file.
+void DiffArea::contextMenuEvent(QContextMenuEvent *e) {
+    const int row = rowAtY(e->pos().y());
+    if (m_revert == Revert::None || !m_doc || row < 0 || !m_rows[size_t(row)].hunk)
+        return;
+
+    const DocHunk &h = *m_rows[size_t(row)].hunk;
+    RevertWhat base = {};
+    base.path = h.path;
+    base.oldPath = h.oldPath;
+    QMenu menu(this);
+    auto add = [&](RevertWhat w) { menu.addAction(revertLabel(w.what), this, [this, w] { emit revertRequested(w); }); };
+    if (RevertWhat w = base; m_rows[size_t(row)].kind == 2 && editAt(row, e->pos(), &w)) add(w);
+    if (m_sel.contains(row)) {
+        RevertWhat w = base;
+        for (const int r : m_sel) {
+            const DocLine *l = m_rows[size_t(r)].a;
+            if (m_rows[size_t(r)].hunk->path == h.path) (l->t == '-' ? w.del : w.add).insert(l->t == '-' ? l->o : l->n); // this file's lines only
+        }
+        w.what = QStringLiteral("the selected lines");
+        add(w);
+    }
+    if (const int u = unitAtRow(row); u >= 0 && m_rows[size_t(m_units[size_t(u)].first)].hunk->path == h.path) { // not the next file's block
+        RevertWhat w = base;
+        w.del = m_units[size_t(u)].del;
+        w.add = m_units[size_t(u)].add;
+        w.what = QStringLiteral("this block");
+        add(w);
+    }
+    RevertWhat w = base;
+    w.whole = true;
+    w.what = QStringLiteral("this file's changes");
+    add(w);
+    menu.exec(e->globalPos());
+}
+
 void DiffArea::mousePressEvent(QMouseEvent *e) {
     const QPoint pos = e->position().toPoint();
     if (m_blame && pos.x() < blameWidth()) {
@@ -297,7 +384,7 @@ void DiffArea::mousePressEvent(QMouseEvent *e) {
     if (u >= 0) setCurrent(u, false);
 
     // line selection: press in the gutter of the unified view
-    const bool inGutter = m_staging && !m_split && pos.x() < 2 * numberWidth() + 20;
+    const bool inGutter = (m_staging || m_revert != Revert::None) && !m_split && pos.x() < 2 * numberWidth() + 20;
     if (e->button() == Qt::LeftButton && inGutter && row >= 0 && m_rows[row].kind == 2) {
         const bool shift = e->modifiers() & Qt::ShiftModifier, ctrl = e->modifiers() & Qt::ControlModifier;
         if (shift && m_selAnchor >= 0) {
@@ -385,7 +472,7 @@ void DiffArea::rebuildRows() {
     m_rows.clear();
     if (m_doc && !m_loading) {
         for (const DocHunk &h : m_doc->hunks) {
-            m_rows.push_back({0, nullptr, nullptr, &h.header, h.file ? &h : nullptr});
+            m_rows.push_back({0, nullptr, nullptr, &h.header, h.file ? &h : nullptr, &h});
             const size_t n = h.lines.size();
             if (!m_split) {
                 addUnifiedRows(h);
@@ -394,7 +481,7 @@ void DiffArea::rebuildRows() {
             size_t i = 0;
             while (i < n) {
                 if (h.lines[i].t == ' ') {
-                    m_rows.push_back({1, &h.lines[i], &h.lines[i], nullptr});
+                    m_rows.push_back({1, &h.lines[i], &h.lines[i], nullptr, nullptr, &h});
                     ++i;
                     continue;
                 }
@@ -418,7 +505,7 @@ void DiffArea::addSplitRows(const DocHunk &h, size_t i, size_t j, size_t k) {
     size_t a = j;                      // the first added line not shown yet
     auto flush = [&](size_t upTo) {
         const size_t rows = std::max(dels.size(), upTo - a);
-        for (size_t r = 0; r < rows; ++r) m_rows.push_back({2, r < dels.size() ? dels[r] : nullptr, a + r < upTo ? &h.lines[a + r] : nullptr, nullptr});
+        for (size_t r = 0; r < rows; ++r) m_rows.push_back({2, r < dels.size() ? dels[r] : nullptr, a + r < upTo ? &h.lines[a + r] : nullptr, nullptr, nullptr, &h});
         a = upTo;
         dels.clear();
     };
@@ -429,7 +516,7 @@ void DiffArea::addSplitRows(const DocHunk &h, size_t i, size_t j, size_t k) {
             continue;
         }
         flush(size_t(was.pair));
-        m_rows.push_back({2, &was, &h.lines[a++], nullptr});
+        m_rows.push_back({2, &was, &h.lines[a++], nullptr, nullptr, &h});
     }
     flush(k);
 }
@@ -439,7 +526,7 @@ void DiffArea::addSplitRows(const DocHunk &h, size_t i, size_t j, size_t k) {
 // added whole keep their blocks, removed first, before the next pair.
 void DiffArea::addUnifiedRows(const DocHunk &h) {
     const size_t n = h.lines.size();
-    auto push = [&](const DocLine &l) { m_rows.push_back({l.t == ' ' ? 1 : 2, &l, nullptr, nullptr}); };
+    auto push = [&](const DocLine &l) { m_rows.push_back({l.t == ' ' ? 1 : 2, &l, nullptr, nullptr, nullptr, &h}); };
     size_t i = 0;
     while (i < n) {
         if (h.lines[i].t != '-') {

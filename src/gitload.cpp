@@ -1148,8 +1148,8 @@ std::vector<DiffData> allDiffs(const QString &root, const QString &id, bool full
     return out;
 }
 
-QByteArray partialPatch(const QString &root, bool staged, const QString &path, const QSet<int> &selDel,
-    const QSet<int> &selAdd, QString *err, bool *wholeFile) {
+QByteArray partialPatch(const QString &root, const QString &id, const QString &path, const QString &oldPath, const QSet<int> &selDel,
+    const QSet<int> &selAdd, bool reverse, QString *err, bool *wholeFile) {
     *wholeFile = false;
     GRepo r;
     if (!openRepo(r, root)) {
@@ -1163,12 +1163,12 @@ QByteArray partialPatch(const QString &root, bool staged, const QString &path, c
     o.flags |= GIT_DIFF_INDENT_HEURISTIC; // as git diff: an added function comes whole, with its doc comment and brace
     o.context_lines = 3;
     o.flags |= GIT_DIFF_DISABLE_PATHSPEC_MATCH;
-    QByteArray p1 = path.toUtf8();
-    char *specs[1] = {p1.data()};
+    QByteArray p1 = path.toUtf8(), p2 = oldPath.toUtf8(); // both names of a renamed file, so the diff sees the rename
+    char *specs[2] = {p1.data(), p2.data()};
     o.pathspec.strings = specs;
-    o.pathspec.count = 1;
+    o.pathspec.count = oldPath.isEmpty() ? 1 : 2;
     GDiff diff;
-    if (makeDiff(diff.out(), r, staged ? QStringLiteral("WIP:staged") : QStringLiteral("WIP:unstaged"), &o) != 0) {
+    if (makeDiff(diff.out(), r, id, &o) != 0) {
         *err = gitErr();
         return {};
     }
@@ -1207,8 +1207,8 @@ QByteArray partialPatch(const QString &root, bool staged, const QString &path, c
     }
     QByteArray out = full.left(at ? at + 1 : 0);
 
-    // Staging (forward): unselected '+' dropped, unselected '-' kept as context.
-    // Unstaging (applied in reverse): unselected '-' dropped, unselected '+' kept as context.
+    // Applied forward (staging): unselected '+' dropped, unselected '-' kept as context.
+    // Applied in reverse (unstaging, reverting): unselected '-' dropped, unselected '+' kept as context.
     int cum = 0, picked = 0;
     const size_t nh = git_patch_num_hunks(p);
     for (size_t h = 0; h < nh; ++h) {
@@ -1228,9 +1228,9 @@ QByteArray partialPatch(const QString &root, bool staged, const QString &path, c
             }
             char ch = t;
             if (t == '+' && !selAdd.contains(line->new_lineno))
-                ch = staged ? ' ' : 0;
+                ch = reverse ? ' ' : 0;
             else if (t == '-' && !selDel.contains(line->old_lineno))
-                ch = staged ? 0 : ' ';
+                ch = reverse ? 0 : ' ';
             kept = ch != 0;
             if (!kept) continue;
             if (ch != ' ') ++changes;
@@ -1245,7 +1245,7 @@ QByteArray partialPatch(const QString &root, bool staged, const QString &path, c
 
         // the side git checks against stays exact; the other side is derived
         int os, ns;
-        if (!staged) {
+        if (!reverse) {
             os = hunk->old_start;
             const int pos = (hunk->old_lines ? os : os + 1) + cum;
             ns = nc ? pos : pos - 1;
@@ -1257,11 +1257,114 @@ QByteArray partialPatch(const QString &root, bool staged, const QString &path, c
         cum += nc - oc;
         out += QStringLiteral("@@ -%1,%2 +%3,%4 @@\n").arg(os).arg(oc).arg(ns).arg(nc).toLatin1();
         out += body;
-    }
+    } // hunks
     if (!picked) {
         *err = QStringLiteral("Those lines are no longer changed. Reloading.");
         return {};
     }
+    return out;
+}
+
+// The whole of a file's change in `id`, as a patch git apply takes (binary too).
+QByteArray filePatch(const QString &root, const QString &id, const QString &path, const QString &oldPath, QString *err) {
+    GRepo r = {};
+    git_diff_options o;
+    git_diff_options_init(&o, GIT_DIFF_OPTIONS_VERSION);
+    o.flags |= GIT_DIFF_INDENT_HEURISTIC | GIT_DIFF_DISABLE_PATHSPEC_MATCH | GIT_DIFF_SHOW_BINARY;
+    QByteArray p1 = path.toUtf8(), p2 = oldPath.toUtf8(); // both names of a renamed file, so the diff sees the rename
+    char *specs[2] = {p1.data(), p2.data()};
+    o.pathspec.strings = specs;
+    o.pathspec.count = oldPath.isEmpty() ? 1 : 2;
+    GDiff diff = {};
+    GPatch p = {};
+    if (!openRepo(r, root) || makeDiff(diff.out(), r, id, &o) != 0) {
+        *err = gitErr();
+        return {};
+    }
+    for (size_t i = 0; i < git_diff_num_deltas(diff); ++i) {
+        const git_diff_delta *d = git_diff_get_delta(diff, i);
+        if ((d->new_file.path && path == u8(d->new_file.path)) || (d->old_file.path && path == u8(d->old_file.path))) {
+            git_buf buf = GIT_BUF_INIT;
+            if (git_patch_from_diff(p.out(), diff, i) != 0 || !p || git_patch_to_buf(&buf, p) != 0) {
+                *err = gitErr();
+                return {};
+            }
+            QByteArray out(buf.ptr, qsizetype(buf.size));
+            git_buf_dispose(&buf);
+            return out;
+        }
+    }
+    *err = QStringLiteral("The file has no changes left here.");
+    return {};
+}
+
+namespace {
+// A raw line's index for display column `col` (tabs shown to the next stop of 4):
+// false when the column falls inside a tab, between two raw characters.
+bool rawIndex(const QString &raw, int col, int *index) {
+    int c = 0, i = 0;
+    for (; i < raw.size() && c < col; ++i) c += raw[i] == QLatin1Char('\t') ? 4 - (c % 4) : 1;
+    *index = i;
+    return c == col || i == raw.size();
+}
+} // namespace
+
+// One change inside an edited line of `id`'s diff put back: the added line
+// `newNo`, with its display columns [bs, be) replaced by [as, ae) of the
+// removed line `oldNo`. A patch of that one line, applied forward with no context.
+QByteArray lineEditPatch(const QString &root, const QString &id, const QString &path, const QString &oldPath, int oldNo, int newNo, const std::array<int, 4> &run,
+    QString *err) {
+    GRepo r = {};
+    git_diff_options o;
+    git_diff_options_init(&o, GIT_DIFF_OPTIONS_VERSION);
+    o.flags |= GIT_DIFF_INDENT_HEURISTIC | GIT_DIFF_DISABLE_PATHSPEC_MATCH;
+    o.context_lines = 0;
+    QByteArray p1 = path.toUtf8(), p2 = oldPath.toUtf8(); // both names of a renamed file, so the diff sees the rename
+    char *specs[2] = {p1.data(), p2.data()};
+    o.pathspec.strings = specs;
+    o.pathspec.count = oldPath.isEmpty() ? 1 : 2;
+    GDiff diff = {};
+    if (!openRepo(r, root) || makeDiff(diff.out(), r, id, &o) != 0) {
+        *err = gitErr();
+        return {};
+    }
+    QByteArray oldLine, newLine;
+    std::tuple<int, int, QByteArray *, QByteArray *> want(oldNo, newNo, &oldLine, &newLine);
+    git_diff_foreach(diff, nullptr, nullptr, nullptr, [](const git_diff_delta *, const git_diff_hunk *, const git_diff_line *l, void *payload) {
+        auto *w = static_cast<std::tuple<int, int, QByteArray *, QByteArray *> *>(payload);
+        if (l->origin == '-' && l->old_lineno == std::get<0>(*w)) *std::get<2>(*w) = QByteArray(l->content, qsizetype(l->content_len));
+        if (l->origin == '+' && l->new_lineno == std::get<1>(*w)) *std::get<3>(*w) = QByteArray(l->content, qsizetype(l->content_len));
+        return 0;
+    }, &want);
+    if (oldLine.isEmpty() || newLine.isEmpty()) {
+        *err = QStringLiteral("That line is no longer changed here.");
+        return {};
+    }
+
+    // the change is cut from the lines' own bytes: only UTF-8 text maps exactly to the columns shown
+    const qsizetype cutNew = newLine.endsWith("\r\n") ? 2 : newLine.endsWith('\n') ? 1 : 0, cutOld = oldLine.endsWith("\r\n") ? 2 : oldLine.endsWith('\n') ? 1 : 0;
+    const QByteArray nb = newLine.chopped(cutNew), ob = oldLine.chopped(cutOld);
+    const QString was = QString::fromUtf8(ob), now = QString::fromUtf8(nb);
+    if (was.toUtf8() != ob || now.toUtf8() != nb) {
+        *err = QStringLiteral("That line is not UTF-8 text: undo the block instead.");
+        return {};
+    }
+    int as = 0, ae = 0, bs = 0, be = 0;
+    if (!rawIndex(was, run[0], &as) || !rawIndex(was, run[1], &ae) || !rawIndex(now, run[2], &bs) || !rawIndex(now, run[3], &be)) {
+        *err = QStringLiteral("That change is inside a tab's width: undo the block instead.");
+        return {};
+    }
+    const auto bytes = [](const QString &s, int i) { return qsizetype(s.left(i).toUtf8().size()); };
+    const QByteArray fixed = nb.left(bytes(now, bs)) + ob.mid(bytes(was, as), bytes(was, ae) - bytes(was, as)) + nb.mid(bytes(now, be)) + newLine.right(cutNew);
+    if (fixed == newLine) {
+        *err = QStringLiteral("Nothing to undo there.");
+        return {};
+    }
+    QByteArray out = "--- a/" + path.toUtf8() + "\n+++ b/" + path.toUtf8() + "\n";
+    out += QStringLiteral("@@ -%1,1 +%1,1 @@\n").arg(newNo).toLatin1();
+    out += '-' + newLine + (newLine.endsWith('\n') ? "" : "\n\\ No newline at end of file\n");
+    out += '+' + fixed + (fixed.endsWith('\n') ? "" : "\n\\ No newline at end of file\n");
+
     return out;
 }
 

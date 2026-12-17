@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include "diffdoc.h"
 #include <QAbstractScrollArea>
 #include <QSet>
@@ -6,6 +7,17 @@
 
 class QLabel;
 class QToolButton;
+
+// What the diff's right-click menu asks to undo: the whole file, some lines
+// (old numbers of '-', new of '+'), or one change inside an edited line.
+struct RevertWhat {
+    QString path, oldPath;
+    bool whole = false;
+    QSet<int> del, add;
+    int oldNo = -1, newNo = -1; // one change: the removed and the added line
+    std::array<int, 4> run = {};
+    QString what = {}; // for the menu and the op strip: "this block", "the removal of “== 0”"
+};
 
 // Paints a DiffDoc on a monospace grid: unified or split, wrapped or not.
 class DiffArea : public QAbstractScrollArea {
@@ -21,6 +33,11 @@ public:
     // 0 = read-only, 1 = unstaged (hunks can be staged), 2 = staged (unstaged)
     void setStaging(int mode);
 
+    // What undoing a change means here, for the right-click menu: none, taken out of
+    // an unpushed commit, reverted in the working files, or discarded (uncommitted).
+    enum class Revert { None, TakeOut, InFiles, Discard };
+    void setRevert(Revert r) { m_revert = r; }
+
     // the next setDoc calls are a reload of the same file: keep scroll and hunk
     void keepPlace() { m_keepPlace = true; }
     void selectRows(int from, int to); // dev aid / tests: like a gutter drag
@@ -29,6 +46,7 @@ signals:
     // changed lines of one hunk to stage/unstage: old line numbers of '-', new of '+'
     void applyHunk(const QSet<int> &del, const QSet<int> &add);
     void blameClicked(const QString &id); // a blamed line's commit
+    void revertRequested(const RevertWhat &what);
 
 protected:
     void paintEvent(QPaintEvent *) override;
@@ -36,6 +54,7 @@ protected:
     void keyPressEvent(QKeyEvent *) override;
     bool event(QEvent *) override;
     void mousePressEvent(QMouseEvent *) override;
+    void contextMenuEvent(QContextMenuEvent *) override;
     void mouseMoveEvent(QMouseEvent *) override;
     void mouseReleaseEvent(QMouseEvent *) override;
     void leaveEvent(QEvent *) override;
@@ -48,6 +67,7 @@ private:
         const DocLine *b = nullptr; // split: right (new)
         const QString *header = nullptr;
         const DocHunk *file = nullptr; // a file's heading (all files in one view)
+        const DocHunk *hunk = nullptr; // the hunk the row is of
     };
 
     // a stageable hunk: contiguous changes, split where the context gap is > 6 lines
@@ -76,6 +96,8 @@ private:
     void paintFileHeading(QPainter &p, const DocHunk &f, int top, int vw, int h) const;
     void paintSelection(QPainter &p, int sv, int vh) const;
     int blameAt(int row) const;
+    bool editAt(int row, QPoint pos, RevertWhat *out) const;
+    QString revertLabel(const QString &thing) const;
 
     const DiffDoc *m_doc = nullptr;
     bool m_loading = false;
@@ -91,6 +113,7 @@ private:
     std::vector<Unit> m_units;
     int m_staging = 0, m_current = -1, m_hoverUnit = -1;
     bool m_keepPlace = false;
+    Revert m_revert = Revert::None;
 
     // line selection (unified view): rows of changed lines
     QSet<int> m_sel;

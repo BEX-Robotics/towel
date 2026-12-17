@@ -1,4 +1,6 @@
 #pragma once
+#include "diffview.h"
+
 #include <QHash>
 #include <QMainWindow>
 #include <QSet>
@@ -42,6 +44,7 @@ public:
     bool confirmConflictingReorder(const gitload::PickConflict &conflict);
     bool historyRewriteRefused(const QString &tip, const QString &what, bool reorder = false); // reorder: a refused drop snaps back
     void squash(const QList<int> &rows);
+    void cancelCommit(const QString &id);
     void rememberSelected(int row);
     void showTogether(const QList<int> &rows);
     void rangeMenu(const QList<int> &rows, const QPoint &pos);
@@ -60,6 +63,8 @@ private:
     void onLook();
     void onSelected(int row);
     void loadOpenFile(const QString &id);
+    DiffArea::Revert revertMode(const QString &id) const;
+    void revertChange(const RevertWhat &w);
     void showFile(const QVariantMap &f, const QString &mode = QString());
     void onStatus();
     void closeDiff();
@@ -160,6 +165,7 @@ private:
     bool m_jumpOnHits = false;
     quint64 m_opSeq = 0; // counts ops started and finished: a "done" strip's timer closes only its own
     QString m_pushRoot = {}; // the repository of the pending push
+    QString m_revertID = {}; // the diff the open file shows, for its right-click revert
     QString m_together = {}; // while commits are shown together, the details' id: "oldest^..newest", or picked "C+B+A"; else empty
     bool m_pushSettling = false; // a push ended well: the pending label goes with the next load
     int m_hitPos = -1;

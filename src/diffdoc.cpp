@@ -13,6 +13,7 @@
 #include <algorithm>
 
 namespace KS = KSyntaxHighlighting;
+using Runs = std::vector<std::array<int, 4>>;
 
 namespace {
 
@@ -41,7 +42,7 @@ KS::Repository &syntaxRepo() {
 // A replaced run, [as, ae) on a and [bs, be) on b, narrowed to the characters
 // that differ: when text was only inserted or removed, or two letters or more
 // are shared at its ends. "the" to "one" stays whole words, not "th" to "on".
-void pushNarrowed(const QString &a, const QString &b, int as, int ae, int bs, int be, Ranges &ra, Ranges &rb) {
+void pushNarrowed(const QString &a, const QString &b, int as, int ae, int bs, int be, Ranges &ra, Ranges &rb, Runs &runs) {
     if (as == ae && bs == be)
         return;
 
@@ -51,6 +52,7 @@ void pushNarrowed(const QString &a, const QString &b, int as, int ae, int bs, in
     if (as2 == ae2 || bs2 == be2 || (ae - as) - (ae2 - as2) >= 2) as = as2, ae = ae2, bs = bs2, be = be2;
     ra.push_back({as, ae});
     rb.push_back({bs, be});
+    runs.push_back({as, ae, bs, be});
 }
 
 // Marks only blanks apart read as one; an insertion point stays apart.
@@ -71,7 +73,7 @@ void joinGaps(Ranges &r, const QString &s) {
 // runs of spaces, single symbols) are matched first, then each replaced run is
 // narrowed, so a one-letter fix in a name marks the letter. Returns false when
 // the lines are too different for marks to help.
-bool changedRanges(const QString &a, const QString &b, Ranges &ra, Ranges &rb) {
+bool changedRanges(const QString &a, const QString &b, Ranges &ra, Ranges &rb, Runs &runs) {
     static const QRegularExpression tok(QStringLiteral("\\w+|\\s+|[^\\w\\s]"));
     auto split = [](const QString &s) {
         std::vector<QStringView> out;
@@ -92,7 +94,7 @@ bool changedRanges(const QString &a, const QString &b, Ranges &ra, Ranges &rb) {
     int pa = 0, pb = 0, common = 0, runA = 0, runB = 0; // run*: where the current replaced run began
     while (i < n && j < m) {
         if (ta[i] == tb[j]) {
-            pushNarrowed(a, b, runA, pa, runB, pb, ra, rb);
+            pushNarrowed(a, b, runA, pa, runB, pb, ra, rb, runs);
             if (!ta[i].trimmed().isEmpty()) common += int(ta[i].size());
             pa += int(ta[i++].size());
             pb += int(tb[j++].size());
@@ -105,7 +107,7 @@ bool changedRanges(const QString &a, const QString &b, Ranges &ra, Ranges &rb) {
     }
     for (; i < n; ++i) pa += int(ta[i].size());
     for (; j < m; ++j) pb += int(tb[j].size());
-    pushNarrowed(a, b, runA, pa, runB, pb, ra, rb);
+    pushNarrowed(a, b, runA, pa, runB, pb, ra, rb, runs);
     joinGaps(ra, a);
     joinGaps(rb, b);
     const int longest = int(std::max(a.trimmed().size(), b.trimmed().size()));
@@ -134,13 +136,15 @@ void markEdits(DocHunk &h) {
             for (size_t a = next; a < std::min(k, next + 8); ++a) {
                 DocLine &now = h.lines[a];
                 Ranges ra, rb;
+                Runs runs = {};
                 const bool spaces = was.text.simplified() == now.text.simplified();
-                if (!spaces && !changedRanges(was.text, now.text, ra, rb))
+                if (!spaces && !changedRanges(was.text, now.text, ra, rb, runs))
                     continue;
 
                 was.tone = now.tone = spaces ? 'w' : 'm';
                 was.marks = std::move(ra);
                 now.marks = std::move(rb);
+                now.runs = std::move(runs);
                 was.pair = int(a);
                 now.pair = int(d);
                 next = a + 1;
@@ -216,6 +220,8 @@ DiffDoc buildDiffDoc(DiffData &&d) {
     for (auto &h : d.hunks) {
         DocHunk out = {};
         out.header = h.header;
+        out.path = d.path;
+        out.oldPath = d.oldPath;
         const size_t n = h.lines.size();
         out.lines.resize(n);
         KS::State oldSt, newSt;
@@ -259,6 +265,8 @@ DiffDoc buildAllDoc(std::vector<DiffData> &&files) {
         DocHunk heading = {};
         heading.file = true;
         heading.status = f.status;
+        heading.path = f.path;
+        heading.oldPath = f.oldPath;
         heading.header = f.oldPath.isEmpty() ? f.path : f.oldPath + QStringLiteral(" \u2192 ") + f.path; // →
         if (f.image || f.binary) heading.header += f.image ? QStringLiteral("   (an image: open the file to see it)") : QStringLiteral("   (binary)");
         if (f.truncated) heading.header += f.hunks.empty() ? QStringLiteral("   (not shown: the view is full; open the file)") : QStringLiteral("   (cut short)");

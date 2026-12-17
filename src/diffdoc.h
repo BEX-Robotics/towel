@@ -1,6 +1,7 @@
 #pragma once
 #include "data.h"
 #include <QColor>
+#include <array>
 #include <vector>
 
 // A file diff prepared for painting on a monospace grid: per line, syntax
@@ -24,6 +25,10 @@ struct DocLine {
     // on the other side, `marks` say where), 'w' only its whitespace, 'v' moved here or away
     char tone = 0;
     int pair = -1; // 'm' and 'w': the index in its hunk of the line on the other side
+
+    // an edited ('m') added line: each change in it, before marks only blanks apart were
+    // joined: {start, end} on the removed line, then on this one (display columns)
+    std::vector<std::array<int, 4>> runs = {};
 };
 
 struct DocHunk {
@@ -31,6 +36,7 @@ struct DocHunk {
     std::vector<DocLine> lines;
     bool file = false; // all files in one view: a file's heading (header: its path), no lines
     QString status = {}; // of the file heading: A, M, D, R...
+    QString path = {}, oldPath = {}; // the file the hunk is of (oldPath: before a rename)
 };
 
 struct DiffDoc {
