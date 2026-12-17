@@ -268,10 +268,7 @@ void RebaseList::paintEvent(QPaintEvent *) {
 RebaseView::RebaseView(QWidget *parent) : QWidget(parent) {
     auto *bar = new QWidget(this);
     bar->setFixedHeight(theme::z(44));
-    bar->setAutoFillBackground(true);
-    QPalette pal = bar->palette();
-    pal.setColor(QPalette::Window, theme::panel);
-    bar->setPalette(pal);
+    theme::followColor(bar, theme::panel, QPalette::Window);
     auto *hl = new QHBoxLayout(bar);
     hl->setContentsMargins(14, 0, 12, 0);
     m_title = new QLabel(bar);
@@ -291,8 +288,7 @@ RebaseView::RebaseView(QWidget *parent) : QWidget(parent) {
     m_list = new RebaseList(this);
 
     auto *bottom = new QWidget(this);
-    bottom->setAutoFillBackground(true);
-    bottom->setPalette(pal);
+    theme::followColor(bottom, theme::panel, QPalette::Window);
     auto *bl = new QVBoxLayout(bottom);
     bl->setContentsMargins(14, 10, 14, 12);
     bl->setSpacing(6);
@@ -301,9 +297,7 @@ RebaseView::RebaseView(QWidget *parent) : QWidget(parent) {
     m_summary->setWordWrap(true);
     m_msgHint = new QLabel(bottom);
     m_msgHint->setFont(theme::uiFont(11));
-    QPalette hp = m_msgHint->palette();
-    hp.setColor(QPalette::WindowText, theme::faint);
-    m_msgHint->setPalette(hp);
+    theme::followColor(m_msgHint, theme::faint, QPalette::WindowText);
     m_msg = new QPlainTextEdit(bottom);
     m_msg->setFont(theme::uiFont(13));
     m_msg->setFixedHeight(theme::z(120));
@@ -384,16 +378,14 @@ void RebaseView::updateSummary() {
     if (rewords) parts << QStringLiteral("%1 reworded").arg(rewords);
     if (folds) parts << QStringLiteral("%1 squashed").arg(folds);
     if (drops) parts << QStringLiteral("%1 dropped").arg(drops);
-    QPalette p = m_summary->palette();
     if (bad) {
         m_summary->setText(QStringLiteral("The oldest commit can't be squashed: there is nothing below it to fold into."));
-        p.setColor(QPalette::WindowText, theme::red);
+        theme::followColor(m_summary, theme::red, QPalette::WindowText);
     } else {
         m_summary->setText(parts.isEmpty() ? QStringLiteral("No changes yet. Drag rows to reorder (or Alt+↑/↓); P S F D set the action.")
                                            : QStringLiteral("Plan: ") + parts.join(QStringLiteral(", ")) + QStringLiteral("."));
-        p.setColor(QPalette::WindowText, parts.isEmpty() ? theme::dim : theme::text);
+        theme::followColor(m_summary, parts.isEmpty() ? theme::dim : theme::text, QPalette::WindowText);
     }
-    m_summary->setPalette(p);
     m_start->setEnabled(!bad && !parts.isEmpty() && drops < items.size());
     m_start->setText(QStringLiteral("Start rebase"));
 }

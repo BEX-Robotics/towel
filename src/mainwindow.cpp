@@ -50,11 +50,12 @@
 
 namespace {
 
-void setBg(QWidget *w, const QColor &c) {
-    w->setAutoFillBackground(true);
-    QPalette p = w->palette();
-    p.setColor(QPalette::Window, c);
-    w->setPalette(p);
+void setBg(QWidget *w, const QColor &c) { theme::followColor(w, c, QPalette::Window); } // and again after a change of look
+
+// The "look" setting: "light", "dark", or empty for the desktop's.
+void setLook(const QString &look) {
+    QSettings().setValue("look", look);
+    theme::followLook();
 }
 
 // The app logo, painted (no SVG plugin needed).
@@ -104,9 +105,7 @@ QPushButton *button(const QString &text, const QString &tip, QWidget *parent) {
 QLabel *label(QWidget *parent, int px, bool bold, const QColor &c) {
     auto *l = new QLabel(parent);
     l->setFont(theme::uiFont(px, bold));
-    QPalette p = l->palette();
-    p.setColor(QPalette::WindowText, c);
-    l->setPalette(p);
+    theme::followColor(l, c, QPalette::WindowText);
 
     return l;
 }
@@ -120,7 +119,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
     {
         QPainter p(&icon);
         p.setRenderHint(QPainter::Antialiasing);
-        p.setBrush(theme::bg);
+        p.setBrush(QColor(0x1b, 0x1d, 0x23)); // the app icon is dark in either look, as its file is
         p.setPen(Qt::NoPen);
         p.drawRoundedRect(QRectF(0, 0, 128, 128), 28, 28);
         Logo::draw(p, QRectF(0, 0, 128, 128));
@@ -228,6 +227,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
     connect(m_repo, &Repo::diffChanged, this, [this] { m_diff->setDoc(&m_repo->diff(), m_repo->diffLoading()); });
     connect(m_repo, &Repo::diffLoadingChanged, this, [this] { m_diff->setDoc(&m_repo->diff(), m_repo->diffLoading()); });
     connect(m_repo, &Repo::opChanged, this, &MainWindow::updateOp);
+    connect(theme::Look::instance(), &theme::Look::changed, this, &MainWindow::onLook);
     connect(m_repo, &Repo::errorChanged, this, [this] { // a reload that fails leaves no history to settle a push on
         if (m_pushSettling) m_commits->setPendingPush(-1);
         m_pushSettling = false;
@@ -355,7 +355,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
         m_hitLabel->setVisible(active);
         m_hitLabel->setText(hits.isEmpty() ? QStringLiteral("no matches")
                                            : (m_hitPos >= 0 ? QStringLiteral("%1 / ").arg(m_hitPos + 1) : QString()) + QString::number(hits.size()));
-        m_hitLabel->setStyleSheet(hits.isEmpty() ? QStringLiteral("color:#e5534b") : QStringLiteral("color:#8d94a1"));
+        theme::followColor(m_hitLabel, hits.isEmpty() ? theme::red : theme::dim, QPalette::WindowText);
     });
 
     // shortcuts
@@ -456,7 +456,7 @@ QWidget *MainWindow::buildTopBar() {
     addRepoTabs(bar, h);
     m_branch = new QLabel(bar);
     m_branch->setTextFormat(Qt::RichText);
-    m_branch->setStyleSheet(QStringLiteral("background:#272b33; border-radius:13px; padding:4px 12px;"));
+    theme::followStyle(m_branch, [] { return QStringLiteral("background:%1; border-radius:13px; padding:4px 12px;").arg(theme::field.name()); });
     m_branch->hide();
     h->addWidget(m_branch);
     h->addStretch(1);
@@ -579,14 +579,10 @@ void MainWindow::updateOp() {
         return;
     }
     const bool running = m_repo->opRunning(), failed = m_repo->opFailed();
-    setBg(m_strip, failed ? QColor(0x3a, 0x22, 0x26) : running ? theme::panel
-                                                               : QColor(0x1e, 0x33, 0x26));
+    setBg(m_strip, failed ? theme::opFailed : running ? theme::panel : theme::opDone);
     m_opIcon->setText(running ? QStringLiteral("⟳") : failed ? QStringLiteral("✕")
                                                              : QStringLiteral("✓"));
-    QPalette pal = m_opIcon->palette();
-    pal.setColor(QPalette::WindowText, running ? theme::accent : failed ? theme::red
-                                                                        : theme::green);
-    m_opIcon->setPalette(pal);
+    theme::followColor(m_opIcon, running ? theme::accent : failed ? theme::red : theme::green, QPalette::WindowText);
     m_opText->setText(m_repo->opLabel() + (running ? QStringLiteral("…") : failed ? QStringLiteral(" failed")
                                                                                   : QStringLiteral(" done")));
     const QStringList lines = m_repo->opOutput().trimmed().split(QLatin1Char('\n'));
@@ -601,8 +597,8 @@ void MainWindow::updateOp() {
 
 void MainWindow::updateBranchChip() {
     QString html = QStringLiteral("<b>%1</b>").arg(m_repo->head().toHtmlEscaped());
-    if (m_repo->ahead()) html += QStringLiteral("&nbsp;&nbsp;<span style='color:#4cc26b'>↑%1</span>").arg(m_repo->ahead());
-    if (m_repo->behind()) html += QStringLiteral("&nbsp;<span style='color:#e0a43a'>↓%1</span>").arg(m_repo->behind());
+    if (m_repo->ahead()) html += QStringLiteral("&nbsp;&nbsp;<span style='color:%2'>↑%1</span>").arg(m_repo->ahead()).arg(theme::green.name());
+    if (m_repo->behind()) html += QStringLiteral("&nbsp;<span style='color:%2'>↓%1</span>").arg(m_repo->behind()).arg(theme::yellow.name());
     m_branch->setText(QStringLiteral("⑂&nbsp;") + html);
     m_branch->setVisible(m_repo->isOpen());
     m_pull->setText(m_repo->behind() ? QStringLiteral("Pull  %1").arg(m_repo->behind()) : QStringLiteral("Pull"));
@@ -643,6 +639,25 @@ void MainWindow::pushUpTo(const QString &id) {
     m_pushSettling = false; // a reload still due from an earlier push must not take this one's label
     m_pushRoot = m_repo->path();
     m_commits->setPendingPush(depth);
+}
+
+// A new look: what holds colors as text (the branch chip, the counts, the strip)
+// is made again, and the shown details and diff reload in the new colors.
+void MainWindow::onLook() {
+    updateBranchChip();
+    updateOp();
+    m_sidebar->setGraphNote(graphNote());
+    m_repo->loadStatus(); // the commit panel's conflict links
+    if (m_right->currentWidget() == m_details && !m_selectedID.isEmpty())
+        m_repo->loadDetails(shownID());
+
+    if (m_openFile.isEmpty())
+        return;
+
+    if (!m_blameID.isEmpty())
+        showBlame(m_openFile, m_blameID);
+    else
+        showFile(m_openFile, m_openMode);
 }
 
 void MainWindow::onLoaded() {
@@ -1368,6 +1383,7 @@ void MainWindow::onRepoError() {
 // Everything the palette offers: the window's commands, then each local
 // branch to check out and each recent repository to open.
 std::vector<PaletteCommand> MainWindow::paletteCommands() {
+    const QString look = QSettings().value("look").toString();
     std::vector<PaletteCommand> c{
         {QStringLiteral("Fetch"), {}, [this] { m_repo->fetch(); }},
         {QStringLiteral("Pull"), {}, [this] { m_repo->pull(); }},
@@ -1387,6 +1403,9 @@ std::vector<PaletteCommand> MainWindow::paletteCommands() {
         {QStringLiteral("Zoom in"), QStringLiteral("Ctrl++"), [this] { zoomBy(1); }},
         {QStringLiteral("Zoom out"), QStringLiteral("Ctrl+-"), [this] { zoomBy(-1); }},
         {QStringLiteral("Reset zoom"), QStringLiteral("Ctrl+0"), [this] { zoomBy(0); }},
+        {QStringLiteral("Look: light"), look == QLatin1String("light") ? QStringLiteral("current") : QString(), [] { setLook(QStringLiteral("light")); }},
+        {QStringLiteral("Look: dark"), look == QLatin1String("dark") ? QStringLiteral("current") : QString(), [] { setLook(QStringLiteral("dark")); }},
+        {QStringLiteral("Look: as the desktop's"), look.isEmpty() ? QStringLiteral("current") : QString(), [] { setLook(QString()); }},
         {QStringLiteral("Quit"), QStringLiteral("Ctrl+Q"), [] { qApp->quit(); }},
     };
     const bool onWork = m_selectedID == QLatin1String("WIP") || m_selectedID.isEmpty(); // then from HEAD, by its name: no git read here
@@ -1496,7 +1515,7 @@ void MainWindow::addRewordHeader(QDialog *dlg, QVBoxLayout *v, const QString &id
 
     auto *warn = label(dlg, 12, false, theme::yellow);
     warn->setWordWrap(true);
-    warn->setStyleSheet(QStringLiteral("background:#3a3220; border-radius:5px; padding:8px;"));
+    theme::followStyle(warn, [] { return QStringLiteral("background:%1; border-radius:5px; padding:8px;").arg(theme::warnBg.name()); });
     warn->setText(QStringLiteral("This commit is already on a remote. Saving rewrites history, so the next push must be a force push. "
                                  "Towel will offer --force-with-lease, which refuses to overwrite commits you haven't seen."));
     v->addWidget(warn);

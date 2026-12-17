@@ -2,8 +2,14 @@
 #include <QColor>
 #include <QFont>
 #include <QObject>
+#include <QPalette>
+#include <functional>
+#ifdef TOWEL_PORTAL
+#include <QDBusVariant>
+#endif
 
 class QIcon;
+class QWidget;
 class QPainter;
 class QRectF;
 
@@ -28,47 +34,101 @@ signals:
     void changed();
 };
 
-inline const QColor bg{0x1b, 0x1d, 0x23};
-inline const QColor graphBg{0x17, 0x19, 0x1e};
-inline const QColor panel{0x21, 0x24, 0x2b};
-inline const QColor sidebar{0x1e, 0x21, 0x27};
-inline const QColor topbar{0x15, 0x17, 0x1b};
-inline const QColor border{0x2b, 0x2f, 0x37};
-inline const QColor text{0xd8, 0xdc, 0xe3};
-inline const QColor dim{0x8d, 0x94, 0xa1};
-inline const QColor faint{0x5c, 0x63, 0x70};
-inline const QColor accent{0x3f, 0xa2, 0xf7};
-inline const QColor selection{0x28, 0x37, 0x4b};
-inline const QColor hover{0x23, 0x27, 0x30};
-inline const QColor field{0x27, 0x2b, 0x33};
+// Towel's own look, dark or light (setLight): every color here changes with it,
+// and views read them as they paint. Values are in theme.cpp, one table for both.
+inline QColor bg = {};
+inline QColor graphBg = {};
+inline QColor panel = {};
+inline QColor sidebar = {};
+inline QColor topbar = {};
+inline QColor border = {};
+inline QColor text = {};
+inline QColor bright = {}; // text that stands out: the selected tab, the current branch
+inline QColor dim = {};
+inline QColor faint = {};
+inline QColor accent = {};
+inline QColor selection = {};
+inline QColor hover = {};
+inline QColor field = {};
+inline QColor ink = {}; // text on a strong color (a hot button, a mark)
+inline QColor tooltip = {};
+inline QColor pressed = {};
+inline QColor buttonHover = {};
+inline QColor primary = {}; // the main button of a dialog
+inline QColor primaryHover = {};
+inline QColor primaryOff = {};
+inline QColor scroll = {};
+inline QColor scrollHover = {};
+inline QColor opFailed = {}; // the git command strip, after a failure / a success
+inline QColor opDone = {};
+inline QColor warnBg = {};
+inline QColor imageBg = {};
+inline QColor hunkText = {};
 
 // Diff lines, calm to loud: an edited line is a faint tint and only what changed in
 // it is strong; a line added or removed whole is a soft tint; whitespace-only
 // changes and moved lines stay quiet (grey, violet).
-inline const QColor addBg{0x1a, 0x2e, 0x22};
-inline const QColor delBg{0x31, 0x1f, 0x26};
-inline const QColor addEditBg{0x18, 0x24, 0x1e};
-inline const QColor delEditBg{0x27, 0x1c, 0x21};
-inline const QColor addGutter{0x1f, 0x3a, 0x2a};
-inline const QColor delGutter{0x40, 0x24, 0x2c};
-inline const QColor addMark{0x2c, 0x6e, 0x42};
-inline const QColor delMark{0x82, 0x36, 0x42};
-inline const QColor markText{0xf4, 0xf6, 0xf8};
-inline const QColor addCaret{0x5c, 0xd6, 0x7f};
-inline const QColor delCaret{0xf0, 0x6a, 0x74};
-inline const QColor wsBg{0x1f, 0x22, 0x28};
-inline const QColor wsGutter{0x26, 0x29, 0x30};
-inline const QColor movedBg{0x22, 0x1f, 0x33};
-inline const QColor movedGutter{0x2b, 0x27, 0x42};
-inline const QColor moved{0xa5, 0x8c, 0xf0};
-inline const QColor hunkBg{0x1d, 0x26, 0x35};
-inline const QColor filler{0x1e, 0x20, 0x26};
-inline const QColor gutter{0x1a, 0x1c, 0x21};
+inline QColor addBg = {};
+inline QColor delBg = {};
+inline QColor addEditBg = {};
+inline QColor delEditBg = {};
+inline QColor addGutter = {};
+inline QColor delGutter = {};
+inline QColor addMark = {};
+inline QColor delMark = {};
+inline QColor markText = {};
+inline QColor addCaret = {};
+inline QColor delCaret = {};
+inline QColor wsBg = {};
+inline QColor wsGutter = {};
+inline QColor movedBg = {};
+inline QColor movedGutter = {};
+inline QColor moved = {};
+inline QColor hunkBg = {};
+inline QColor filler = {};
+inline QColor gutter = {};
 
-inline const QColor green{0x4c, 0xc2, 0x6b};
-inline const QColor red{0xe5, 0x53, 0x4b};
-inline const QColor yellow{0xe0, 0xa4, 0x3a};
-inline const QColor blue{0x4c, 0x9f, 0xe0};
+inline QColor green = {};
+inline QColor red = {};
+inline QColor yellow = {};
+inline QColor blue = {};
+
+// The look: light or dark. setLight sets every color above, the app's palette
+// and style sheet, and repaints; Look::changed tells what painted its colors
+// once (followColor, followStyle do that for widgets).
+bool light();
+void setLight(bool on);
+class Look : public QObject {
+    Q_OBJECT
+public:
+    static Look *instance();
+signals:
+    void changed();
+};
+
+bool desktopIsLight(); // the desktop's choice; dark when it has none
+
+#ifdef TOWEL_PORTAL
+// Hears the XDG desktop portal tell of a new color scheme (followLook).
+class Portal : public QObject {
+    Q_OBJECT
+public:
+    Portal();
+private slots:
+    void changed(const QString &ns, const QString &key, const QDBusVariant &value);
+};
+#endif
+
+// The look the "look" setting asks for (light, dark, or by default the
+// desktop's), now and whenever the setting or the desktop's choice changes.
+void followLook();
+
+// A widget's color in `role`, now and after every change of look. `color` is
+// one of the colors above (another one is set once and left).
+void followColor(QWidget *w, const QColor &color, QPalette::ColorRole role);
+
+// A widget's style sheet, made by `css` now and again after every change of look.
+void followStyle(QWidget *w, const std::function<QString()> &css);
 
 QColor lane(int i);
 QColor statusColor(const QString &s);

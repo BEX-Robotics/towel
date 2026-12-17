@@ -1,4 +1,5 @@
 #include "startrepo.h"
+#include "theme.h"
 
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -79,7 +80,7 @@ std::optional<CloneTarget> askClone(QWidget *parent) {
     where->addWidget(browse);
     f.name = new QLineEdit(&dlg);
     f.note = new QLabel(&dlg);
-    f.note->setStyleSheet(QStringLiteral("color:#8d94a1"));
+    f.note->setStyleSheet(QStringLiteral("color:%1").arg(theme::dim.name()));
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dlg);
     f.ok = buttons->addButton(QStringLiteral("Clone"), QDialogButtonBox::AcceptRole);
     form->addRow(QStringLiteral("URL"), f.url);

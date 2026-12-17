@@ -158,7 +158,7 @@ ConflictView::ConflictView(QWidget *parent) : QWidget(parent) {
     auto *bar = new QWidget(this);
     bar->setFixedHeight(theme::z(40));
     bar->setObjectName(QStringLiteral("conflictBar"));
-    bar->setStyleSheet(QStringLiteral("QWidget#conflictBar { background: %1; }").arg(theme::panel.name())); // not its buttons
+    theme::followStyle(bar, [] { return QStringLiteral("QWidget#conflictBar { background: %1; }").arg(theme::panel.name()); }); // not its buttons
     auto *h = new QHBoxLayout(bar);
     h->setContentsMargins(theme::z(8), 0, theme::z(8), 0);
     auto *backBtn = new QPushButton(QStringLiteral("←"), bar);
@@ -182,7 +182,7 @@ ConflictView::ConflictView(QWidget *parent) : QWidget(parent) {
     scroll->setWidgetResizable(true);
     m_body = new QWidget;
     m_body->setObjectName(QStringLiteral("conflictBody"));
-    m_body->setStyleSheet(QStringLiteral("QWidget#conflictBody { background: %1; }").arg(theme::bg.name()));
+    theme::followStyle(m_body, [] { return QStringLiteral("QWidget#conflictBody { background: %1; }").arg(theme::bg.name()); });
     m_bodyLayout = new QVBoxLayout(m_body);
     m_bodyLayout->setContentsMargins(theme::z(16), theme::z(12), theme::z(16), theme::z(16));
     m_bodyLayout->setSpacing(theme::z(10));

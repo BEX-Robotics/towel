@@ -57,6 +57,7 @@ private:
     QWidget *buildTopBar();
     QWidget *buildStatusStrip();
     void onLoaded();
+    void onLook();
     void onSelected(int row);
     void loadOpenFile(const QString &id);
     void showFile(const QVariantMap &f, const QString &mode = QString());

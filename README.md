@@ -27,6 +27,7 @@ engine: under 100 MB resident with a 12,700-commit repository open, and history 
   (through GitHub's `gh`)
 - **Merge conflicts**: resolve each one with Ours / Theirs / Both, side by side
 - **Command palette** (Ctrl+Shift+P): every command, branch and repository by a few letters
+- **Light or dark**, as the desktop is set and switching with it; "Look" in the command palette picks one
 - **Tabs** for several repositories; clone or start a new one from the app
 - History loads off the UI thread with libgit2 (66k commits in ~0.6 s); writes run `git`, so
   your SSH keys, hooks and config just work

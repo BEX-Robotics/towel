@@ -1,4 +1,5 @@
 #include "avatars.h"
+#include "theme.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -152,7 +153,7 @@ void AvatarCache::paint(QPainter *p, const QRectF &r, const QString &email, cons
     clip.addEllipse(inner);
     p->setClipPath(clip);
     if (!img.isNull()) {
-        p->fillRect(inner, QColor(0x1b, 0x1d, 0x23));
+        p->fillRect(inner, theme::bg); // behind a transparent picture
         p->drawImage(inner, img);
     } else {
         // no photo: initials on a vivid color picked from the email

@@ -20,9 +20,7 @@ namespace {
 QLabel *label(QWidget *parent, int px, bool bold, const QColor &c) {
     auto *l = new QLabel(parent);
     l->setFont(theme::uiFont(px, bold));
-    QPalette p = l->palette();
-    p.setColor(QPalette::WindowText, c);
-    l->setPalette(p);
+    theme::followColor(l, c, QPalette::WindowText);
 
     return l;
 }
@@ -36,10 +34,7 @@ QStringList pathsOf(const QVariantMap &f) {
 } // namespace
 
 CommitPanel::CommitPanel(QWidget *parent) : QWidget(parent) {
-    setAutoFillBackground(true);
-    QPalette pal = palette();
-    pal.setColor(QPalette::Window, theme::panel);
-    setPalette(pal);
+    theme::followColor(this, theme::panel, QPalette::Window);
 
     auto *v = new QVBoxLayout(this);
     v->setContentsMargins(0, 10, 0, 12);
@@ -64,10 +59,7 @@ CommitPanel::CommitPanel(QWidget *parent) : QWidget(parent) {
         scroll->setWidgetResizable(true);
         scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         scroll->setFrameShape(QFrame::NoFrame);
-        QPalette sp = scroll->viewport()->palette();
-        sp.setColor(QPalette::Window, theme::panel);
-        scroll->viewport()->setPalette(sp);
-        scroll->viewport()->setAutoFillBackground(true);
+        theme::followColor(scroll->viewport(), theme::panel, QPalette::Window);
         v->addWidget(scroll, 1);
     };
     section(m_unstagedHead, m_stageAll, QStringLiteral("Stage all"), m_unstaged, QStringLiteral("+"), QStringLiteral("Stage (double-click)"));
@@ -202,10 +194,7 @@ void CommitPanel::updateButton() {
     const int n = int(m_stagedFiles.size());
     const int len = int(m_summary->text().size());
     m_counter->setText(len ? QString::number(len) : QString());
-    QPalette p = m_counter->palette();
-    p.setColor(QPalette::WindowText, len > 72 ? theme::red : len > 50 ? theme::yellow
-                                                                      : theme::faint);
-    m_counter->setPalette(p);
+    theme::followColor(m_counter, len > 72 ? theme::red : len > 50 ? theme::yellow : theme::faint, QPalette::WindowText);
     const QString to = m_branch.isEmpty() ? QString() : QStringLiteral(" to ") + m_branch;
     if (m_amend->isChecked())
         m_commit->setText(n ? QStringLiteral("Amend with %1 %2").arg(n).arg(n == 1 ? "file" : "files") : QStringLiteral("Amend message"));

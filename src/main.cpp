@@ -56,23 +56,8 @@ int main(int argc, char *argv[]) {
     app.setOrganizationName(QStringLiteral("towel"));
     app.setDesktopFileName(desktopName());
 
-    // Our own dark look, independent of the desktop theme.
+    // Our own look, dark or light, independent of the desktop's widget theme.
     app.setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
-    QPalette pal;
-    pal.setColor(QPalette::Window, theme::bg);
-    pal.setColor(QPalette::WindowText, theme::text);
-    pal.setColor(QPalette::Base, theme::field);
-    pal.setColor(QPalette::AlternateBase, theme::panel);
-    pal.setColor(QPalette::Text, theme::text);
-    pal.setColor(QPalette::Button, theme::panel);
-    pal.setColor(QPalette::ButtonText, theme::text);
-    pal.setColor(QPalette::Highlight, theme::selection);
-    pal.setColor(QPalette::HighlightedText, Qt::white);
-    pal.setColor(QPalette::ToolTipBase, QColor(0x0f, 0x11, 0x14));
-    pal.setColor(QPalette::ToolTipText, theme::text);
-    pal.setColor(QPalette::PlaceholderText, theme::faint);
-    app.setPalette(pal);
-    app.setStyleSheet(theme::styleSheet());
 
     git_libgit2_init();
 
@@ -89,6 +74,8 @@ int main(int argc, char *argv[]) {
         QDir(dir).removeRecursively(); // each dev run starts from defaults, like a fresh install
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir);
     }
+
+    theme::followLook(); // the "look" setting, or the desktop's light or dark
 
     const QString start = startRepo(app.arguments());
 

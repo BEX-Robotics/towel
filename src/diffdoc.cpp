@@ -1,4 +1,5 @@
 #include "diffdoc.h"
+#include "theme.h"
 
 #include <KSyntaxHighlighting/AbstractHighlighter>
 #include <KSyntaxHighlighting/Definition>
@@ -207,8 +208,9 @@ DiffDoc buildDiffDoc(DiffData &&d) {
     const bool useHl = rich && def.isValid();
     if (useHl) {
         hl.setDefinition(def);
-        KS::Theme th = syntaxRepo().theme(QStringLiteral("Breeze Dark"));
-        hl.setTheme(th.isValid() ? th : syntaxRepo().defaultTheme(KS::Repository::DarkTheme));
+        const bool light = theme::light();
+        KS::Theme th = syntaxRepo().theme(light ? QStringLiteral("Breeze Light") : QStringLiteral("Breeze Dark"));
+        hl.setTheme(th.isValid() ? th : syntaxRepo().defaultTheme(light ? KS::Repository::LightTheme : KS::Repository::DarkTheme));
     }
 
     for (auto &h : d.hunks) {

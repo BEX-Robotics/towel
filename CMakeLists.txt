@@ -67,6 +67,14 @@ target_link_libraries(towel PRIVATE
   Qt6::Widgets Qt6::Network Qt6::Concurrent
   KF6::SyntaxHighlighting ${TOWEL_GIT2})
 
+# Linux: the desktop's light or dark comes from the XDG desktop portal, over D-Bus
+# (Towel keeps Qt's own desktop integration off; see main.cpp).
+if(UNIX AND NOT APPLE)
+  find_package(Qt6 REQUIRED COMPONENTS DBus)
+  target_link_libraries(towel PRIVATE Qt6::DBus)
+  target_compile_definitions(towel PRIVATE TOWEL_PORTAL)
+endif()
+
 set_target_properties(towel PROPERTIES
   MACOSX_BUNDLE_BUNDLE_NAME "Towel"
   MACOSX_BUNDLE_GUI_IDENTIFIER "com.bexrobotics.towel"

@@ -590,7 +590,7 @@ void DiffArea::paintHeading(QPainter &p, const Row &r, int top, int vw, int h, i
 
     p.fillRect(0, top, vw, h, theme::hunkBg);
     p.setFont(theme::monoFont(12));
-    p.setPen(QColor(0x7f, 0x9c, 0xc4));
+    p.setPen(theme::hunkText);
     p.drawText(QRect((m_split ? numberWidth() : 2 * numberWidth()) + (m_blame ? blameWidth() : 0) + 12 - (m_split || m_wrap ? 0 : sh), top, vw * 4, h), Qt::AlignVCenter, *r.header);
 }
 
@@ -690,7 +690,7 @@ void DiffArea::paintEvent(QPaintEvent *) {
         for (int i = 0; i < 2; ++i) {
             const QRect box(pad + i * (w + pad), pad, w, h);
             p.setPen(QColor(cols[i].red(), cols[i].green(), cols[i].blue(), 120));
-            p.setBrush(QColor(0x14, 0x16, 0x1a));
+            p.setBrush(theme::imageBg);
             p.drawRoundedRect(box, 6, 6);
             p.setFont(theme::uiFont(12));
             p.setPen(theme::dim);
@@ -804,10 +804,12 @@ void DiffArea::paintEvent(QPaintEvent *) {
         const bool hot = u == m_hoverUnit;
         const QColor c = m_staging == 1 ? theme::green : theme::red;
         p.setPen(Qt::NoPen);
-        p.setBrush(hot ? c : QColor(0x27, 0x2b, 0x33, 235));
+        QColor idle = theme::field;
+        idle.setAlphaF(0.92);
+        p.setBrush(hot ? c : idle);
         p.drawRoundedRect(QRectF(br).adjusted(0.5, 0.5, -0.5, -0.5), br.height() / 2.0, br.height() / 2.0);
         p.setFont(theme::uiFont(11, true));
-        p.setPen(hot ? QColor(0x12, 0x14, 0x18) : c);
+        p.setPen(hot ? theme::ink : c);
         p.drawText(br, Qt::AlignCenter, m_staging == 1 ? QStringLiteral("Stage hunk") : QStringLiteral("Unstage hunk"));
         p.setRenderHint(QPainter::Antialiasing, false);
     }
@@ -817,7 +819,7 @@ void DiffArea::paintEvent(QPaintEvent *) {
         p.setBrush(m_hoverChip ? theme::accent.lighter(115) : theme::accent);
         p.drawRoundedRect(QRectF(cr), cr.height() / 2.0, cr.height() / 2.0);
         p.setFont(theme::uiFont(11, true));
-        p.setPen(QColor(0x0e, 0x12, 0x18));
+        p.setPen(theme::ink);
         p.drawText(cr, Qt::AlignCenter,
             (m_staging == 1 ? QStringLiteral("Stage %1 %2") : QStringLiteral("Unstage %1 %2"))
                 .arg(m_sel.size())
@@ -847,10 +849,7 @@ QToolButton *iconButton(QWidget *bar, theme::Icon icon, const QString &tip) {
 DiffView::DiffView(QWidget *parent) : QWidget(parent) {
     auto *bar = new ElasticBar(this);
     bar->setFixedHeight(theme::z(40));
-    bar->setAutoFillBackground(true);
-    QPalette pal = bar->palette();
-    pal.setColor(QPalette::Window, theme::panel);
-    bar->setPalette(pal);
+    theme::followColor(bar, theme::panel, QPalette::Window);
     auto *hl = new QHBoxLayout(bar);
     hl->setContentsMargins(8, 0, 10, 0);
     hl->setSpacing(6);
@@ -874,7 +873,7 @@ DiffView::DiffView(QWidget *parent) : QWidget(parent) {
     connect(back, &QToolButton::clicked, this, &DiffView::closeRequested);
     hl->addWidget(back);
     m_mode = new QLabel(bar);
-    m_mode->setStyleSheet(QStringLiteral("background:#272b33; color:#8d94a1; border-radius:4px; padding:2px 8px;"));
+    theme::followStyle(m_mode, [] { return QStringLiteral("background:%1; color:%2; border-radius:4px; padding:2px 8px;").arg(theme::field.name(), theme::dim.name()); });
     m_mode->setFont(theme::uiFont(11, true));
     m_mode->hide();
     hl->addWidget(m_mode);
@@ -960,7 +959,7 @@ DiffView::DiffView(QWidget *parent) : QWidget(parent) {
     vl->addWidget(bar);
     auto *line = new QWidget(this);
     line->setFixedHeight(theme::z(1));
-    line->setStyleSheet(QStringLiteral("background:#2b2f37"));
+    theme::followStyle(line, [] { return QStringLiteral("background:%1").arg(theme::border.name()); });
     vl->addWidget(line);
     vl->addWidget(m_area, 1);
     setOptions(false, false, false);
@@ -1007,13 +1006,13 @@ void DiffView::setDoc(const DiffDoc *doc, bool loading) {
             .arg(sc.blue())
             .arg(sc.name()));
     const int slash = m.path.lastIndexOf(QLatin1Char('/'));
-    QString html = QStringLiteral("<span style='color:#7c8390'>%1</span><b>%2</b>")
-                       .arg(m.path.left(slash + 1).toHtmlEscaped(), m.path.mid(slash + 1).toHtmlEscaped());
-    if (!m.oldPath.isEmpty()) html += QStringLiteral("&nbsp;&nbsp;<span style='color:#5c6370'>← %1</span>").arg(m.oldPath.toHtmlEscaped());
+    QString html = QStringLiteral("<span style='color:%3'>%1</span><b>%2</b>")
+                       .arg(m.path.left(slash + 1).toHtmlEscaped(), m.path.mid(slash + 1).toHtmlEscaped(), theme::dim.name());
+    if (!m.oldPath.isEmpty()) html += QStringLiteral("&nbsp;&nbsp;<span style='color:%2'>← %1</span>").arg(m.oldPath.toHtmlEscaped(), theme::faint.name());
     if (doc->all) {
-        html = QStringLiteral("<b>All changes</b>&nbsp;&nbsp;<span style='color:#7c8390'>%1 file%2%3</span>")
+        html = QStringLiteral("<b>All changes</b>&nbsp;&nbsp;<span style='color:%4'>%1 file%2%3</span>")
                    .arg(doc->files)
-                   .arg(doc->files == 1 ? QString() : QStringLiteral("s"), m.truncated ? QStringLiteral(", some cut short") : QString());
+                   .arg(doc->files == 1 ? QString() : QStringLiteral("s"), m.truncated ? QStringLiteral(", some cut short") : QString(), theme::dim.name());
     }
     m_path->setText(html);
     const bool blame = m.blame;
@@ -1025,9 +1024,10 @@ void DiffView::setDoc(const DiffDoc *doc, bool loading) {
         fitToolbar();
     }
     m_stats->setText(loading || blame ? QString()
-                             : QStringLiteral("<span style='color:#4cc26b'>+%1</span>&nbsp;&nbsp;<span style='color:#e5534b'>−%2</span>")
+                             : QStringLiteral("<span style='color:%3'>+%1</span>&nbsp;&nbsp;<span style='color:%4'>−%2</span>")
                                    .arg(doc->additions)
-                                   .arg(doc->deletions));
+                                   .arg(doc->deletions)
+                                   .arg(theme::green.name(), theme::red.name()));
 }
 
 void DiffView::setModeLabel(const QString &mode) {

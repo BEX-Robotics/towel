@@ -1,6 +1,13 @@
 #include "theme.h"
 
 #include <QApplication>
+#ifdef TOWEL_PORTAL
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusVariant>
+#endif
+#include <QSettings>
+#include <QStyleHints>
 #include <QFontDatabase>
 #include <QFontMetrics>
 #include <QHash>
@@ -11,9 +18,14 @@
 #include <QWidget>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 
 namespace theme {
+namespace {
+std::atomic<bool> g_light = false; // the look: see setLight; read by diff builds on worker threads
+int g_portal = -1;                  // the portal's color scheme as last read or told, -1 before
+}
 
 // Towel's lane palette: ten hues at matched brightness, so no branch shouts.
 QColor lane(int i) {
@@ -29,7 +41,8 @@ QColor lane(int i) {
         QColor(0x6f, 0x8f, 0xf2), // indigo
         QColor(0xc5, 0x8f, 0xd1), // orchid
     };
-    return pal[((i % 10) + 10) % 10];
+    const QColor c = pal[((i % 10) + 10) % 10];
+    return g_light ? c.darker(140) : c; // pastels wash out on a light page
 }
 
 QColor statusColor(const QString &s) {
@@ -127,46 +140,239 @@ QFont monoFont(int px) {
     return f;
 }
 
+// The look's colors: dark (Towel's first) and light, quiet like GitHub's.
+namespace {
+struct Shade {
+    QColor *color;
+    QRgb dark, light;
+};
+
+const Shade shades[] = {
+    {&bg, 0x1b1d23, 0xfbfbfc},
+    {&graphBg, 0x17191e, 0xf6f7f9},
+    {&panel, 0x21242b, 0xf0f2f5},
+    {&sidebar, 0x1e2127, 0xf3f4f6},
+    {&topbar, 0x15171b, 0xe9ecf0},
+    {&border, 0x2b2f37, 0xd6dae0},
+    {&text, 0xd8dce3, 0x1f2328},
+    {&bright, 0xffffff, 0x000000},
+    {&dim, 0x8d94a1, 0x59636e},
+    {&faint, 0x5c6370, 0x8c959f},
+    {&accent, 0x3fa2f7, 0x0969da},
+    {&selection, 0x28374b, 0xdbe8fa},
+    {&hover, 0x232730, 0xeaedf1},
+    {&field, 0x272b33, 0xffffff},
+    {&ink, 0x121418, 0xffffff},
+    {&tooltip, 0x0f1114, 0xffffff},
+    {&pressed, 0x30353f, 0xdde1e7},
+    {&buttonHover, 0x2a2e37, 0xe3e7ec},
+    {&primary, 0x2f7cc4, 0x0969da},
+    {&primaryHover, 0x3a8fdc, 0x0860c8},
+    {&primaryOff, 0x263241, 0xc9d6e8},
+    {&scroll, 0x3a3f49, 0xc5cad2},
+    {&scrollHover, 0x4a505b, 0xa9b0ba},
+    {&opFailed, 0x3a2226, 0xfbe4e6},
+    {&opDone, 0x1e3326, 0xe2f4e7},
+    {&warnBg, 0x3a3220, 0xfff4d6},
+    {&imageBg, 0x14161a, 0xeef0f3},
+    {&hunkText, 0x7f9cc4, 0x4f6f9a},
+    {&addBg, 0x1a2e22, 0xe8f5ec},
+    {&delBg, 0x311f26, 0xfcebed},
+    {&addEditBg, 0x18241e, 0xf1f9f3},
+    {&delEditBg, 0x271c21, 0xfdf3f4},
+    {&addGutter, 0x1f3a2a, 0xd3ecda},
+    {&delGutter, 0x40242c, 0xf6d5d9},
+    {&addMark, 0x2c6e42, 0x9fdcae},
+    {&delMark, 0x823642, 0xf4a8b1},
+    {&markText, 0xf4f6f8, 0x0d1117},
+    {&addCaret, 0x5cd67f, 0x1a7f37},
+    {&delCaret, 0xf06a74, 0xcf222e},
+    {&wsBg, 0x1f2228, 0xf2f3f5},
+    {&wsGutter, 0x262930, 0xe6e8ec},
+    {&movedBg, 0x221f33, 0xf1ecfc},
+    {&movedGutter, 0x2b2742, 0xe2d9f7},
+    {&moved, 0xa58cf0, 0x6f42c1},
+    {&hunkBg, 0x1d2635, 0xebf1fa},
+    {&filler, 0x1e2026, 0xf3f4f6},
+    {&gutter, 0x1a1c21, 0xf6f7f9},
+    {&green, 0x4cc26b, 0x1a7f37},
+    {&red, 0xe5534b, 0xcf222e},
+    {&yellow, 0xe0a43a, 0x9a6700},
+    {&blue, 0x4c9fe0, 0x0969da},
+};
+
+bool themeColor(const QColor *c) {
+    return std::any_of(std::begin(shades), std::end(shades), [c](const Shade &s) { return s.color == c; });
+}
+} // namespace
+
+bool light() { return g_light; }
+
+#ifdef TOWEL_PORTAL
+// The XDG desktop portal's color scheme: 0 no preference, 1 dark, 2 light;
+// -1 when there is no portal (asked briefly, so a missing one costs no wait).
+int portalScheme() {
+    if (g_portal >= 0)
+        return g_portal;
+
+    for (const char *method : {"ReadOne", "Read"}) { // ReadOne is Settings v2 (portal 1.17); older ones only have Read
+        QDBusMessage call = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.portal.Desktop"), QStringLiteral("/org/freedesktop/portal/desktop"),
+            QStringLiteral("org.freedesktop.portal.Settings"), QString::fromLatin1(method));
+        call << QStringLiteral("org.freedesktop.appearance") << QStringLiteral("color-scheme");
+        const QDBusMessage reply = QDBusConnection::sessionBus().call(call, QDBus::Block, 500);
+        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty())
+            continue;
+
+        QVariant v = reply.arguments().first();
+        while (v.canConvert<QDBusVariant>()) v = v.value<QDBusVariant>().variant(); // ReadOne gives v, Read gives v in v
+        g_portal = v.toInt();
+        return g_portal;
+    }
+    g_portal = -2; // none: asked once
+    return g_portal;
+}
+
+Portal::Portal() {
+    QDBusConnection::sessionBus().connect(QStringLiteral("org.freedesktop.portal.Desktop"), QStringLiteral("/org/freedesktop/portal/desktop"),
+        QStringLiteral("org.freedesktop.portal.Settings"), QStringLiteral("SettingChanged"), this, SLOT(changed(QString, QString, QDBusVariant)));
+}
+
+void Portal::changed(const QString &ns, const QString &key, const QDBusVariant &value) {
+    if (ns != QLatin1String("org.freedesktop.appearance") || key != QLatin1String("color-scheme"))
+        return;
+
+    g_portal = value.variant().toInt(); // told: no need to ask again
+    followLook();
+}
+#endif
+
+// What the desktop asks for: Qt knows it on macOS and Windows; on Linux the
+// portal does. Its "no preference" (0) is GNOME's default style, a light one.
+bool desktopIsLight() {
+#ifdef TOWEL_PORTAL
+    if (const int scheme = portalScheme(); scheme >= 0)
+        return scheme != 1;
+
+#endif
+    return QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light;
+}
+
+Look *Look::instance() {
+    static Look l = {};
+    return &l;
+}
+
+void setLight(bool on) {
+    g_light = on;
+    for (const Shade &s : shades) *s.color = QColor::fromRgb(on ? s.light : s.dark);
+    QPalette pal = {};
+    pal.setColor(QPalette::Window, bg);
+    pal.setColor(QPalette::WindowText, text);
+    pal.setColor(QPalette::Base, field);
+    pal.setColor(QPalette::AlternateBase, panel);
+    pal.setColor(QPalette::Text, text);
+    pal.setColor(QPalette::Button, panel);
+    pal.setColor(QPalette::ButtonText, text);
+    pal.setColor(QPalette::Highlight, selection);
+    pal.setColor(QPalette::HighlightedText, bright);
+    pal.setColor(QPalette::ToolTipBase, tooltip);
+    pal.setColor(QPalette::ToolTipText, text);
+    pal.setColor(QPalette::PlaceholderText, faint);
+    QApplication::setPalette(pal);
+    qApp->setStyleSheet(styleSheet());
+    emit Look::instance()->changed();
+    for (QWidget *w : QApplication::allWidgets()) w->update();
+}
+
+// The color's address names it: after a change of look the widget takes the
+// new value of the same color. Set again, a widget keeps one hook per role.
+void followColor(QWidget *w, const QColor &color, QPalette::ColorRole role) {
+    const auto apply = [](QWidget *w, const QColor &c, QPalette::ColorRole role) {
+        QPalette pal = w->palette();
+        pal.setColor(role, c);
+        w->setPalette(pal);
+        if (role == QPalette::Window) w->setAutoFillBackground(true);
+    };
+    apply(w, color, role);
+    const QByteArray key = "towelColor" + QByteArray::number(int(role));
+    w->setProperty(key, themeColor(&color) ? QVariant::fromValue(quintptr(&color)) : QVariant());
+    if (w->property(key + "Hooked").toBool())
+        return;
+
+    w->setProperty(key + "Hooked", true);
+    QObject::connect(Look::instance(), &Look::changed, w, [w, key, role, apply] {
+        if (const quintptr c = w->property(key).value<quintptr>()) apply(w, *reinterpret_cast<const QColor *>(c), role);
+    });
+}
+
+void followLook() {
+    static bool hooked = false;
+    if (!hooked) {
+        hooked = true;
+        QObject::connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, qApp, followLook);
+#ifdef TOWEL_PORTAL
+        static Portal portal = {}; // tells of the desktop's changes from now on
+#endif
+    }
+    const QString want = QSettings().value("look").toString();
+    const bool on = want == QLatin1String("light") || (want != QLatin1String("dark") && desktopIsLight());
+    if (on != g_light || bg == QColor()) setLight(on);
+}
+
+void followStyle(QWidget *w, const std::function<QString()> &css) {
+    w->setStyleSheet(css());
+    QObject::connect(Look::instance(), &Look::changed, w, [w, css] { w->setStyleSheet(css()); });
+}
+
+// The app's style sheet, in the colors of the look.
 QString styleSheet() {
-    return QStringLiteral(R"(
-QWidget { color: #d8dce3; }
-QToolTip { background: #0f1114; color: #d8dce3; border: 1px solid #2b2f37; padding: 4px; }
+    QString css = QStringLiteral(R"(
+QWidget { color: @text; }
+QToolTip { background: @tooltip; color: @text; border: 1px solid @border; padding: 4px; }
 QPushButton, QToolButton {
   background: transparent; border: 1px solid transparent; border-radius: 5px;
-  padding: 4px 10px; color: #d8dce3;
+  padding: 4px 10px; color: @text;
 }
-QPushButton:hover, QToolButton:hover { background: #2a2e37; }
-QPushButton:pressed, QToolButton:pressed { background: #30353f; }
-QPushButton:checked, QToolButton:checked { background: #28374b; border-color: #3fa2f7; }
-QPushButton:disabled, QToolButton:disabled { color: #5c6370; }
-QPushButton[chip="true"] { background: #272b33; }
-QPushButton[chip="true"]:hover { background: #30353f; }
-QPushButton[primary="true"] { background: #2f7cc4; color: white; }
-QPushButton[primary="true"]:hover { background: #3a8fdc; }
-QPushButton[primary="true"]:disabled { background: #263241; color: #5c6370; }
+QPushButton:hover, QToolButton:hover { background: @buttonHover; }
+QPushButton:pressed, QToolButton:pressed { background: @pressed; }
+QPushButton:checked, QToolButton:checked { background: @selection; border-color: @accent; }
+QPushButton:disabled, QToolButton:disabled { color: @faint; }
+QPushButton[chip="true"] { background: @field; }
+QPushButton[chip="true"]:hover { background: @pressed; }
+QPushButton[primary="true"] { background: @primary; color: white; }
+QPushButton[primary="true"]:hover { background: @primaryHover; }
+QPushButton[primary="true"]:disabled { background: @primaryOff; color: @faint; }
 QCheckBox { spacing: 8px; }
 QLineEdit, QPlainTextEdit {
-  background: #272b33; border: 1px solid #2b2f37; border-radius: 6px; padding: 4px 8px;
-  selection-background-color: #28374b; color: #d8dce3;
+  background: @field; border: 1px solid @border; border-radius: 6px; padding: 4px 8px;
+  selection-background-color: @selection; color: @text;
 }
-QLineEdit:focus, QPlainTextEdit:focus { border-color: #3fa2f7; }
+QLineEdit:focus, QPlainTextEdit:focus { border-color: @accent; }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }
 QScrollBar:horizontal { background: transparent; height: 10px; margin: 0; }
-QScrollBar::handle { background: #3a3f49; border-radius: 4px; min-height: 30px; min-width: 30px; }
-QScrollBar::handle:hover { background: #4a505b; }
+QScrollBar::handle { background: @scroll; border-radius: 4px; min-height: 30px; min-width: 30px; }
+QScrollBar::handle:hover { background: @scrollHover; }
 QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
-QSplitter::handle { background: #2b2f37; }
-QSplitter::handle:hover { background: #3fa2f7; }
+QSplitter::handle { background: @border; }
+QSplitter::handle:hover { background: @accent; }
 QScrollArea { border: none; }
-QDialog { background: #21242b; }
+QDialog { background: @panel; }
 QTabBar::tab {
-  background: transparent; color: #8d94a1; padding: 6px 14px; margin-right: 2px;
+  background: transparent; color: @dim; padding: 6px 14px; margin-right: 2px;
   border: none; border-top-left-radius: 6px; border-top-right-radius: 6px;
 }
-QTabBar::tab:hover { background: #2a2e37; color: #d8dce3; }
-QTabBar::tab:selected { background: #1b1d22; color: #ffffff; font-weight: bold; }
+QTabBar::tab:hover { background: @buttonHover; color: @text; }
+QTabBar::tab:selected { background: @bg; color: @bright; font-weight: bold; }
 )");
+    // longest names first, so @primaryHover is not read as @primary
+    const std::pair<const char *, const QColor *> names[] = {{"@primaryHover", &primaryHover}, {"@primaryOff", &primaryOff}, {"@scrollHover", &scrollHover}, {"@buttonHover", &buttonHover},
+        {"@selection", &selection}, {"@tooltip", &tooltip}, {"@pressed", &pressed}, {"@primary", &primary}, {"@border", &border}, {"@accent", &accent},
+        {"@bright", &bright}, {"@scroll", &scroll}, {"@field", &field}, {"@hover", &hover}, {"@faint", &faint}, {"@panel", &panel}, {"@text", &text},
+        {"@dim", &dim}, {"@bg", &bg}};
+    for (const auto &[name, c] : names) css.replace(QLatin1String(name), c->name());
+
+    return css;
 }
 
 namespace {

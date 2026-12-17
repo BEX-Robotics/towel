@@ -24,19 +24,12 @@ inline int sideRowHeight() { return theme::lineHeight(13) + theme::zp(6); }
 inline int sideHeaderHeight() { return theme::z(30); }
 inline int fileRowHeight() { return theme::lineHeight(13) + theme::zp(6); }
 
-void setBg(QWidget *w, const QColor &c) {
-    w->setAutoFillBackground(true);
-    QPalette p = w->palette();
-    p.setColor(QPalette::Window, c);
-    w->setPalette(p);
-}
+void setBg(QWidget *w, const QColor &c) { theme::followColor(w, c, QPalette::Window); } // and again after a change of look
 
 QLabel *label(QWidget *parent, int px, bool bold, const QColor &c) {
     auto *l = new QLabel(parent);
     l->setFont(theme::uiFont(px, bold));
-    QPalette p = l->palette();
-    p.setColor(QPalette::WindowText, c);
-    l->setPalette(p);
+    theme::followColor(l, c, QPalette::WindowText);
 
     return l;
 }
@@ -188,13 +181,13 @@ void SideList::paintEvent(QPaintEvent *) {
             const int bw = paintBadges(p, e, y, h);
             const QFont f = theme::uiFont(13, e.current);
             p.setFont(f);
-            p.setPen(e.current ? QColor(Qt::white) : theme::text);
+            p.setPen(e.current ? theme::bright : theme::text);
             const int avail = w - 38 - 12 - bw;
             p.drawText(QRect(38, y, avail, h), Qt::AlignVCenter, QFontMetrics(f).elidedText(e.name, e.kind == QLatin1String("pull") ? Qt::ElideRight : Qt::ElideMiddle, avail));
             p.setOpacity(1);
         }
         y += h;
-    }
+    } // entries
 }
 
 // Right-aligned on a branch row: "solo", commits ahead, commits behind. Returns their width.
@@ -285,7 +278,7 @@ Sidebar::Sidebar(QWidget *parent) : QWidget(parent) {
     m_note = new QLabel(this);
     m_note->setFont(theme::uiFont(11));
     m_note->setContentsMargins(theme::z(14), 0, theme::z(10), 0);
-    m_note->setStyleSheet(QStringLiteral("color:%1").arg(theme::dim.name()));
+    theme::followColor(m_note, theme::dim, QPalette::WindowText);
     m_note->hide();
     connect(m_note, &QLabel::linkActivated, this, &Sidebar::showAllBranches);
     l->addWidget(m_note);
@@ -391,13 +384,13 @@ void FileList::paintEvent(QPaintEvent *ev) {
         int x = 40;
         if (fileW < avail) {
             dir = fm.elidedText(dir, Qt::ElideLeft, avail - fileW);
-            p.setPen(QColor(0x7c, 0x83, 0x90));
+            p.setPen(theme::dim);
             p.drawText(QRect(x, y, avail, fileRowHeight()), Qt::AlignVCenter, dir);
             x += fm.horizontalAdvance(dir);
         }
         p.setPen(theme::text);
         p.drawText(QRect(x, y, avail - (x - 40), fileRowHeight()), Qt::AlignVCenter, fm.elidedText(file, Qt::ElideLeft, avail - (x - 40)));
-    }
+    } // files
 }
 
 void FileList::mousePressEvent(QMouseEvent *e) {
@@ -729,9 +722,10 @@ void DetailsPanel::showFiles(const QVariantMap &d, const QString &one, const QSt
     const QVariantList files = d.value("files").toList();
     m_filesHead->setText(files.size() == 1 ? QStringLiteral("1 file ") + one : QStringLiteral("%1 files %2").arg(files.size()).arg(many));
     m_viewAll->setVisible(files.size() > 1);
-    m_stats->setText(QStringLiteral("<span style='color:#4cc26b'>+%1</span>&nbsp;&nbsp;<span style='color:#e5534b'>−%2</span>")
+    m_stats->setText(QStringLiteral("<span style='color:%3'>+%1</span>&nbsp;&nbsp;<span style='color:%4'>−%2</span>")
             .arg(d.value("add").toInt())
-            .arg(d.value("del").toInt()));
+            .arg(d.value("del").toInt())
+            .arg(theme::green.name(), theme::red.name()));
     m_files->setFiles(files);
     verticalScrollBar()->setValue(0);
 }
