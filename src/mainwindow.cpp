@@ -289,6 +289,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
             return;
 
         m_together.clear();
+        if (!m_openFile.isEmpty())
+            closeDiff(); // it showed them together
+
         m_detailsTimer->start();
     });
 
@@ -690,7 +693,7 @@ void MainWindow::onLoaded() {
         m_diff->area()->keepPlace();
         if (m_blameID != QLatin1String("WIP")) m_repo->loadBlame(m_blameID, m_openFile.value("path").toString()); // WIP: onStatus does
     } else if (!m_openFile.isEmpty() && m_openMode.isEmpty())
-        m_repo->loadDiff(shownID(), m_openFile.value("path").toString(), m_openFile.value("oldPath").toString(), m_full);
+        loadOpenFile(shownID());
     if (m_center->currentWidget() == m_commits) m_commits->setFocus();
 }
 
@@ -778,13 +781,14 @@ void MainWindow::showTogether(const QList<int> &rows) {
     QStringList ids = {};
     for (const int r : rows) ids << m->idAt(r);
     m_detailsTimer->stop();
+    if (!m_openFile.isEmpty())
+        closeDiff(); // the view opens anew, at the top: not a reload of what was open
+
     const bool wip = ids.first() == QLatin1String("WIP");
     m_together = wip ? ids.last() + QStringLiteral("^..WIP") : ids.join(QLatin1Char('+'));
-    if (!m_openFile.isEmpty())
-        closeDiff();
-
     m_right->setCurrentWidget(m_details);
     m_repo->loadDetails(shownID());
+    showFile({{"all", true}}); // read together: every file in one view
 }
 
 // Ctrl+click: the files that differ between the selected commit and `id`
@@ -837,8 +841,15 @@ void MainWindow::showFile(const QVariantMap &f, const QString &mode) {
     m_diff->setModeLabel(mode == QLatin1String("staged") ? QStringLiteral("Staged") : mode == QLatin1String("unstaged") ? QStringLiteral("Unstaged")
                                                                                                                         : QString());
     m_center->setCurrentWidget(m_diff);
-    const QString id = mode.isEmpty() ? shownID() : QStringLiteral("WIP:") + mode;
-    m_repo->loadDiff(id, f.value("path").toString(), f.value("oldPath").toString(), m_full);
+    loadOpenFile(mode.isEmpty() ? shownID() : QStringLiteral("WIP:") + mode);
+}
+
+// The open file's diff at `id`; "all" in m_openFile: every file of the change.
+void MainWindow::loadOpenFile(const QString &id) {
+    if (m_openFile.value("all").toBool())
+        m_repo->loadAllDiffs(id, m_full);
+    else
+        m_repo->loadDiff(id, m_openFile.value("path").toString(), m_openFile.value("oldPath").toString(), m_full);
 }
 
 // Status reloaded (after staging, committing, or selecting WIP): update the
@@ -1316,9 +1327,9 @@ void MainWindow::closeDiff() {
 void MainWindow::stepFile(int delta) {
     const QVariantList files = m_openMode.isEmpty() ? m_repo->details().value("files").toList() : m_commitPanel->files(m_openMode);
     if (m_openFile.isEmpty() || files.isEmpty()) return;
-    int i = 0;
+    int i = delta > 0 ? -1 : int(files.size()); // from all files at once: the first file, or the last
     for (int k = 0; k < files.size(); ++k)
-        if (files[k].toMap().value("path") == m_openFile.value("path")) i = k;
+        if (!m_openFile.value("all").toBool() && files[k].toMap().value("path") == m_openFile.value("path")) i = k;
     i = std::clamp(i + delta, 0, int(files.size()) - 1);
     if (m_blameID.isEmpty() || files[i].toMap().value("status").toString() == QLatin1String("D")) // a deleted file has no blame
         showFile(files[i].toMap(), m_openMode);

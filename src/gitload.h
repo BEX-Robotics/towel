@@ -21,6 +21,7 @@ QVariantMap details(const QString &root, const QString &id);
 int height(const QString &root, const QString &id, const std::function<bool()> &stale);
 
 DiffData fileDiff(const QString &root, const QString &id, const QString &path, const QString &oldPath, bool full);
+std::vector<DiffData> allDiffs(const QString &root, const QString &id, bool full); // every file of a change
 DiffData blame(const QString &root, const QString &id, const QString &path); // id WIP: the working tree's file
 QString firstBodyLine(const char *body);
 

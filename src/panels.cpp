@@ -543,14 +543,7 @@ DetailsPanel::DetailsPanel(QWidget *parent) : QScrollArea(parent) {
     sep->setFixedHeight(theme::z(1));
     setBg(sep, theme::border);
     v->addWidget(sep);
-    auto *fh = new QHBoxLayout;
-    m_filesHead = label(m_content, 12, true, theme::dim);
-    m_stats = label(m_content, 12, false, theme::dim);
-    m_stats->setTextFormat(Qt::RichText);
-    fh->addWidget(m_filesHead);
-    fh->addStretch();
-    fh->addWidget(m_stats);
-    v->addLayout(fh);
+    v->addLayout(filesHeading());
 
     m_files = new FileList(m_content);
     v->addWidget(m_files);
@@ -585,10 +578,34 @@ void DetailsPanel::showBody() {
     m_more->setVisible(cut || m_bodyOpen);
 }
 
+// "N files changed", "View all" (every file in one view), and the line counts.
+QHBoxLayout *DetailsPanel::filesHeading() {
+    auto *fh = new QHBoxLayout;
+    m_filesHead = label(m_content, 12, true, theme::dim);
+    m_stats = label(m_content, 12, false, theme::dim);
+    m_stats->setTextFormat(Qt::RichText);
+    m_viewAll = label(m_content, 12, false, theme::accent);
+    m_viewAll->setText(QStringLiteral("View all"));
+    m_viewAll->setCursor(Qt::PointingHandCursor);
+    m_viewAll->setToolTip(QStringLiteral("Every file's changes in one view, one after another"));
+    m_viewAll->installEventFilter(this);
+    fh->addWidget(m_filesHead);
+    fh->addSpacing(theme::z(10));
+    fh->addWidget(m_viewAll);
+    fh->addStretch();
+    fh->addWidget(m_stats);
+
+    return fh;
+}
+
 bool DetailsPanel::eventFilter(QObject *o, QEvent *e) {
     if (o == m_more && e->type() == QEvent::MouseButtonPress) {
         m_bodyOpen = !m_bodyOpen;
         showBody();
+        return true;
+    }
+    if (o == m_viewAll && e->type() == QEvent::MouseButtonPress) {
+        emit openFile({{"all", true}});
         return true;
     }
     if ((o == m_summary || o == m_body) && e->type() == QEvent::MouseButtonDblClick && m_edit->isVisible()) {
@@ -603,6 +620,7 @@ void DetailsPanel::setDetails(const QVariantMap &d, int laneColor, int rewordSta
     m_id = d.value("id").toString();
     m_placeholder->setVisible(!has);
     for (QWidget *w : std::initializer_list<QWidget *>{m_summary, m_body, m_filesHead, m_stats, m_files}) w->setVisible(has);
+    if (!has) m_viewAll->hide();
     m_more->setVisible(false);
     const bool wip = d.value("wip").toBool();
     m_authorRow->setVisible(has && !wip);
@@ -710,6 +728,7 @@ void DetailsPanel::showRange(const QVariantMap &d) {
 void DetailsPanel::showFiles(const QVariantMap &d, const QString &one, const QString &many) {
     const QVariantList files = d.value("files").toList();
     m_filesHead->setText(files.size() == 1 ? QStringLiteral("1 file ") + one : QStringLiteral("%1 files %2").arg(files.size()).arg(many));
+    m_viewAll->setVisible(files.size() > 1);
     m_stats->setText(QStringLiteral("<span style='color:#4cc26b'>+%1</span>&nbsp;&nbsp;<span style='color:#e5534b'>−%2</span>")
             .arg(d.value("add").toInt())
             .arg(d.value("del").toInt()));

@@ -385,7 +385,7 @@ void DiffArea::rebuildRows() {
     m_rows.clear();
     if (m_doc && !m_loading) {
         for (const DocHunk &h : m_doc->hunks) {
-            m_rows.push_back({0, nullptr, nullptr, &h.header});
+            m_rows.push_back({0, nullptr, nullptr, &h.header, h.file ? &h : nullptr});
             const size_t n = h.lines.size();
             if (!m_split) {
                 addUnifiedRows(h);
@@ -491,7 +491,9 @@ void DiffArea::relayout() {
     for (size_t i = 0; i < m_rows.size(); ++i) {
         m_y[i] = y;
         const Row &r = m_rows[i];
-        if (r.kind == 0)
+        if (r.file)
+            y += 2 * hunkHeight(); // a file's heading: room above it to part it from the file before
+        else if (r.kind == 0)
             y += hunkHeight();
         else if (m_split)
             y += std::max(visualLines(r.a, m_cols), visualLines(r.b, m_cols)) * m_lh + linePad;
@@ -562,6 +564,45 @@ void DiffArea::paintText(QPainter &p, const DocLine &l, int from, int to, qreal 
         pos = std::max(pos, b);
     }
     draw(pos, to, nullptr);
+}
+
+// A hunk's "@@" line, or in all files at once a file's heading.
+void DiffArea::paintHeading(QPainter &p, const Row &r, int top, int vw, int h, int sh) const {
+    if (r.file)
+        return paintFileHeading(p, *r.file, top, vw, h);
+
+    p.fillRect(0, top, vw, h, theme::hunkBg);
+    p.setFont(theme::monoFont(12));
+    p.setPen(QColor(0x7f, 0x9c, 0xc4));
+    p.drawText(QRect((m_split ? numberWidth() : 2 * numberWidth()) + (m_blame ? blameWidth() : 0) + 12 - (m_split || m_wrap ? 0 : sh), top, vw * 4, h), Qt::AlignVCenter, *r.header);
+}
+
+// All files in one view: a file's heading, its status letter in a chip and the
+// path, folder dim and name bold, on the lower part of the row.
+void DiffArea::paintFileHeading(QPainter &p, const DocHunk &f, int top, int vw, int h) const {
+    const int band = h / 2, y = top + h - band;
+    p.fillRect(0, y, vw, band, theme::panel);
+    p.fillRect(0, y, vw, 1, theme::border);
+    const QColor sc = theme::statusColor(f.status);
+    p.setFont(theme::uiFont(11, true));
+    const QFontMetrics fm(p.font());
+    const QRect chip(theme::z(10), y + (band - fm.height()) / 2, fm.horizontalAdvance(f.status) + theme::z(10), fm.height());
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(sc.red(), sc.green(), sc.blue(), 46));
+    p.drawRoundedRect(chip, 4, 4);
+    p.setPen(sc);
+    p.drawText(chip, Qt::AlignCenter, f.status);
+    const int slash = int(f.header.lastIndexOf(QLatin1Char('/')));
+    const QString dir = f.header.left(slash + 1), name = f.header.mid(slash + 1);
+    int x = chip.right() + theme::z(10);
+    p.setFont(theme::uiFont(12));
+    p.setPen(theme::dim);
+    p.drawText(QRect(x, y, vw, band), Qt::AlignVCenter, dir);
+    x += QFontMetrics(p.font()).horizontalAdvance(dir);
+    p.setFont(theme::uiFont(12, true));
+    p.setPen(theme::text);
+    p.drawText(QRect(x, y, vw, band), Qt::AlignVCenter, name);
 }
 
 // Selected lines: a tinted gutter with an accent edge.
@@ -653,7 +694,7 @@ void DiffArea::paintEvent(QPaintEvent *) {
         return;
     }
     if (meta.binary) return centerText(QStringLiteral("Binary file, no text diff"));
-    if (m_rows.empty()) return centerText(QStringLiteral("No content changes (mode or rename only)"));
+    if (m_rows.empty()) return centerText(m_doc->all ? QStringLiteral("No changes: together they add up to nothing") : QStringLiteral("No content changes (mode or rename only)"));
 
     const int sv = verticalScrollBar()->value(), sh = horizontalScrollBar()->value();
     auto it = std::upper_bound(m_y.begin(), m_y.end() - 1, sv);
@@ -681,10 +722,7 @@ void DiffArea::paintEvent(QPaintEvent *) {
         const int h = m_y[i + 1] - m_y[i];
         const Row &r = m_rows[i];
         if (r.kind == 0) {
-            p.fillRect(0, top, vw, h, theme::hunkBg);
-            p.setFont(theme::monoFont(12));
-            p.setPen(QColor(0x7f, 0x9c, 0xc4));
-            p.drawText(QRect((m_split ? numberWidth() : 2 * numberWidth()) + (m_blame ? blameWidth() : 0) + 12 - (m_split || m_wrap ? 0 : sh), top, vw * 4, h), Qt::AlignVCenter, *r.header);
+            paintHeading(p, r, top, vw, h, sh);
             continue;
         }
         auto paintSide = [&](const DocLine *l, int x0, int width, bool newSide, bool numbersBoth) {
@@ -955,9 +993,14 @@ void DiffView::setDoc(const DiffDoc *doc, bool loading) {
     QString html = QStringLiteral("<span style='color:#7c8390'>%1</span><b>%2</b>")
                        .arg(m.path.left(slash + 1).toHtmlEscaped(), m.path.mid(slash + 1).toHtmlEscaped());
     if (!m.oldPath.isEmpty()) html += QStringLiteral("&nbsp;&nbsp;<span style='color:#5c6370'>← %1</span>").arg(m.oldPath.toHtmlEscaped());
+    if (doc->all) {
+        html = QStringLiteral("<b>All changes</b>&nbsp;&nbsp;<span style='color:#7c8390'>%1 file%2%3</span>")
+                   .arg(doc->files)
+                   .arg(doc->files == 1 ? QString() : QStringLiteral("s"), m.truncated ? QStringLiteral(", some cut short") : QString());
+    }
     m_path->setText(html);
     const bool blame = m.blame;
-    m_status->setVisible(!blame);
+    m_status->setVisible(!blame && !doc->all);
     for (QToolButton *b : {m_hunks, m_fullBtn, m_unified, m_splitBtn}) b->setEnabled(!blame); // also in the View menu
     m_wrapBtn->setEnabled(blame || !m_splitBtn->isChecked());
     if (blame != m_blameMode) {

@@ -236,3 +236,29 @@ DiffDoc buildDiffDoc(DiffData &&d) {
     doc.meta = std::move(d);
     return doc;
 }
+
+DiffDoc buildAllDoc(std::vector<DiffData> &&files) {
+    DiffDoc doc = {};
+    doc.all = true;
+    if (files.size() == 1 && !files.front().error.isEmpty()) {
+        doc.meta = std::move(files.front());
+        return doc;
+    }
+    for (DiffData &f : files) {
+        DocHunk heading = {};
+        heading.file = true;
+        heading.status = f.status;
+        heading.header = f.oldPath.isEmpty() ? f.path : f.oldPath + QStringLiteral(" \u2192 ") + f.path; // →
+        if (f.image || f.binary) heading.header += f.image ? QStringLiteral("   (an image: open the file to see it)") : QStringLiteral("   (binary)");
+        if (f.truncated) heading.header += f.hunks.empty() ? QStringLiteral("   (not shown: the view is full; open the file)") : QStringLiteral("   (cut short)");
+        if (f.truncated) doc.meta.truncated = true;
+        DiffDoc one = buildDiffDoc(std::move(f));
+        doc.hunks.push_back(std::move(heading));
+        for (DocHunk &h : one.hunks) doc.hunks.push_back(std::move(h));
+        doc.additions += one.additions;
+        doc.deletions += one.deletions;
+        doc.maxCols = std::max(doc.maxCols, one.maxCols);
+        ++doc.files;
+    }
+    return doc;
+}

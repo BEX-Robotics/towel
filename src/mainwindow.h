@@ -58,6 +58,7 @@ private:
     QWidget *buildStatusStrip();
     void onLoaded();
     void onSelected(int row);
+    void loadOpenFile(const QString &id);
     void showFile(const QVariantMap &f, const QString &mode = QString());
     void onStatus();
     void closeDiff();

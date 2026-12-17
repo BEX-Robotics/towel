@@ -140,6 +140,7 @@ signals:
 
 protected:
     bool eventFilter(QObject *, QEvent *) override;
+    QHBoxLayout *filesHeading();
 
 private:
     QPushButton *shaChip(QWidget *parent);
@@ -150,6 +151,7 @@ private:
     QString m_fullBody;
     bool m_bodyOpen = false;
     QLabel *m_more;
+    QLabel *m_viewAll = nullptr; // "View all": every file in one diff
     QLabel *m_placeholder, *m_summary, *m_body, *m_author, *m_when, *m_committer, *m_filesHead, *m_stats;
     AvatarWidget *m_avatar;
     QPushButton *m_sha, *m_edit;

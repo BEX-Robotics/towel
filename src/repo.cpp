@@ -548,19 +548,24 @@ void Repo::loadDetails(const QString &id) {
 
 void Repo::loadDiff(const QString &id, const QString &path, const QString &oldPath, bool full) {
     if (m_path.isEmpty()) return;
-    loadDoc([root = m_path, id, path, oldPath, full] { return gitload::fileDiff(root, id, path, oldPath, full); });
+    loadDoc([root = m_path, id, path, oldPath, full] { return buildDiffDoc(gitload::fileDiff(root, id, path, oldPath, full)); });
+}
+
+void Repo::loadAllDiffs(const QString &id, bool full) {
+    if (m_path.isEmpty()) return;
+    loadDoc([root = m_path, id, full] { return buildAllDoc(gitload::allDiffs(root, id, full)); });
 }
 
 void Repo::loadBlame(const QString &id, const QString &path) {
     if (m_path.isEmpty()) return;
-    loadDoc([root = m_path, id, path] { return gitload::blame(root, id, path); });
+    loadDoc([root = m_path, id, path] { return buildDiffDoc(gitload::blame(root, id, path)); });
 }
 
-void Repo::loadDoc(std::function<DiffData()> load) {
+void Repo::loadDoc(std::function<DiffDoc()> load) {
     const quint64 gen = ++m_diffGen;
     m_diffLoading = true;
     emit diffLoadingChanged();
-    QtConcurrent::run([load = std::move(load)] { return buildDiffDoc(load()); }).then(this, [this, gen](DiffDoc d) {
+    QtConcurrent::run([load = std::move(load)] { return load(); }).then(this, [this, gen](DiffDoc d) {
         if (gen != m_diffGen) return;
         m_diff = std::move(d);
         emit diffChanged();

@@ -47,6 +47,7 @@ private:
         const DocLine *a = nullptr; // unified: the line; split: left (old)
         const DocLine *b = nullptr; // split: right (new)
         const QString *header = nullptr;
+        const DocHunk *file = nullptr; // a file's heading (all files in one view)
     };
 
     // a stageable hunk: contiguous changes, split where the context gap is > 6 lines
@@ -70,6 +71,8 @@ private:
     static std::vector<int> breaks(const QString &text, int cols); // start column of each visual line
     void paintText(QPainter &p, const DocLine &l, int from, int to, qreal x, qreal top) const;
     void paintBlame(QPainter &p, int row, int top, int h) const;
+    void paintHeading(QPainter &p, const Row &r, int top, int vw, int h, int sh) const;
+    void paintFileHeading(QPainter &p, const DocHunk &f, int top, int vw, int h) const;
     void paintSelection(QPainter &p, int sv, int vh) const;
     int blameAt(int row) const;
 

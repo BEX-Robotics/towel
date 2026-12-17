@@ -63,6 +63,7 @@ public:
     void clearGraphFilter();
 
     void loadDiff(const QString &id, const QString &path, const QString &oldPath, bool full);
+    void loadAllDiffs(const QString &id, bool full); // every file of the change, one after another
     void loadBlame(const QString &id, const QString &path); // shown as the diff
     void clearDiff();
     void copy(const QString &text);
@@ -151,7 +152,7 @@ signals:
 
 private:
     QString shortID(const QString &rev) const; // a revision as the 8 hex digits of its commit
-    void loadDoc(std::function<DiffData()> load);
+    void loadDoc(std::function<DiffDoc()> load);
     void onSwitched();
     QProcess *m_pullsProc = 0; // gh pr list, while it runs
     void saveGraphFilter(const GraphFilter &f);

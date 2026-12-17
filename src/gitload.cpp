@@ -1015,6 +1015,33 @@ DiffData blame(const QString &root, const QString &id, const QString &path) {
     return res;
 }
 
+// A patch's hunks into `res`, counting lines into `total`; past maxDiffLines
+// the rest is cut and `res` marked truncated.
+void readHunks(git_patch *p, DiffData &res, int &total) {
+    const size_t nh = git_patch_num_hunks(p);
+    for (size_t h = 0; h < nh && !res.truncated; ++h) {
+        const git_diff_hunk *hunk = nullptr;
+        size_t nl = 0;
+        if (git_patch_get_hunk(&hunk, &nl, p, h) != 0) break;
+        Hunk out = {};
+        out.header = QString::fromUtf8(hunk->header, int(hunk->header_len)).trimmed();
+        out.lines.reserve(nl);
+        for (size_t l = 0; l < nl; ++l) {
+            const git_diff_line *line = nullptr;
+            if (git_patch_get_line_in_hunk(&line, p, h, l) != 0) break;
+            const char t = line->origin;
+            if (t != '+' && t != '-' && t != ' ') continue;
+            QString s = displayText(line->content, int(line->content_len));
+            out.lines.push_back({t, line->old_lineno, line->new_lineno, std::move(s)});
+            if (++total >= maxDiffLines) {
+                res.truncated = true;
+                break;
+            }
+        }
+        res.hunks.push_back(std::move(out));
+    }
+}
+
 DiffData fileDiff(const QString &root, const QString &id, const QString &path, const QString &oldPath, bool full) {
     DiffData res = {};
     res.id = id;
@@ -1078,29 +1105,47 @@ DiffData fileDiff(const QString &root, const QString &id, const QString &path, c
     }
     res.binary = git_patch_get_delta(p)->flags & GIT_DIFF_FLAG_BINARY;
     int total = 0;
-    const size_t nh = git_patch_num_hunks(p);
-    for (size_t h = 0; h < nh && !res.truncated; ++h) {
-        const git_diff_hunk *hunk = nullptr;
-        size_t nl = 0;
-        if (git_patch_get_hunk(&hunk, &nl, p, h) != 0) break;
-        Hunk out = {};
-        out.header = QString::fromUtf8(hunk->header, int(hunk->header_len)).trimmed();
-        out.lines.reserve(nl);
-        for (size_t l = 0; l < nl; ++l) {
-            const git_diff_line *line = nullptr;
-            if (git_patch_get_line_in_hunk(&line, p, h, l) != 0) break;
-            const char t = line->origin;
-            if (t != '+' && t != '-' && t != ' ') continue;
-            QString s = displayText(line->content, int(line->content_len));
-            out.lines.push_back({t, line->old_lineno, line->new_lineno, std::move(s)});
-            if (++total >= maxDiffLines) {
-                res.truncated = true;
-                break;
-            }
-        }
-        res.hunks.push_back(std::move(out));
-    }
+    readHunks(p, res, total);
+
     return res;
+}
+
+// Every file of a change, as fileDiff gives one, in the diff's order; all
+// files share one line budget, and a file past it comes truncated, or without
+// lines (still listed, so the count holds).
+std::vector<DiffData> allDiffs(const QString &root, const QString &id, bool full) {
+    std::vector<DiffData> out;
+    GRepo r = {};
+    git_diff_options o;
+    git_diff_options_init(&o, GIT_DIFF_OPTIONS_VERSION);
+    o.flags |= GIT_DIFF_INDENT_HEURISTIC; // as fileDiff
+    o.context_lines = full ? 1000000 : 3;
+    GDiff diff = {};
+    if (!openRepo(r, root) || makeDiff(diff.out(), r, id, &o) != 0) {
+        out.push_back({});
+        out.back().error = gitErr();
+        return out;
+    }
+    int total = 0;
+    const size_t n = git_diff_num_deltas(diff);
+    for (size_t i = 0; i < n; ++i) {
+        const git_diff_delta *d = git_diff_get_delta(diff, i);
+        DiffData f = {};
+        f.id = id;
+        f.path = u8(d->new_file.path ? d->new_file.path : d->old_file.path);
+        f.status = QString::fromLatin1(statusLetter(d->status));
+        if (d->old_file.path && u8(d->old_file.path) != f.path) f.oldPath = u8(d->old_file.path);
+        GPatch p = {};
+        f.image = isImagePath(f.path);
+        f.binary = d->flags & GIT_DIFF_FLAG_BINARY;
+        f.truncated = total >= maxDiffLines;
+        if (!f.image && !f.truncated && !git_patch_from_diff(p.out(), diff, i) && p) {
+            f.binary = git_patch_get_delta(p)->flags & GIT_DIFF_FLAG_BINARY;
+            readHunks(p, f, total);
+        }
+        out.push_back(std::move(f));
+    }
+    return out;
 }
 
 QByteArray partialPatch(const QString &root, bool staged, const QString &path, const QSet<int> &selDel,

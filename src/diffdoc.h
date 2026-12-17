@@ -28,12 +28,17 @@ struct DocLine {
 struct DocHunk {
     QString header;
     std::vector<DocLine> lines;
+    bool file = false; // all files in one view: a file's heading (header: its path), no lines
+    QString status = {}; // of the file heading: A, M, D, R...
 };
 
 struct DiffDoc {
     DiffData meta = {}; // hunks moved out into `hunks` below
     std::vector<DocHunk> hunks;
     int additions = 0, deletions = 0, maxCols = 0;
+    bool all = false; // all files of a change in one view
+    int files = 0;    // and how many
 };
 
 DiffDoc buildDiffDoc(DiffData &&d);
+DiffDoc buildAllDoc(std::vector<DiffData> &&files); // every file of a change, one after another
