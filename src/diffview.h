@@ -16,6 +16,7 @@ struct RevertWhat {
     QSet<int> del, add;
     int oldNo = -1, newNo = -1; // one change: the removed and the added line
     std::array<int, 4> run = {};
+    bool keep = false; // taken out of an unpushed commit: kept in the working files, uncommitted
     QString what = {}; // for the menu and the op strip: "this block", "the removal of “== 0”"
 };
 
@@ -97,7 +98,7 @@ private:
     void paintSelection(QPainter &p, int sv, int vh) const;
     int blameAt(int row) const;
     bool editAt(int row, QPoint pos, RevertWhat *out) const;
-    QString revertLabel(const QString &thing) const;
+    QString revertLabel(const QString &thing, bool keep) const;
 
     const DiffDoc *m_doc = nullptr;
     bool m_loading = false;

@@ -21,9 +21,9 @@ engine: under 100 MB resident with a 12,700-commit repository open, and history 
 - **Commit**: stage files or hunks, amend, stash, edit messages; **undo** for anything that
   moved a branch
 - **Undo any part of a change**: right-click a file, a block or one change inside a line in
-  a diff. An unpushed commit loses it (rewritten, Undo puts it back), a pushed one has it
-  reverted in your files, uncommitted work has it discarded; "Cancel commit" takes a whole
-  unpushed commit out of the branch
+  a diff. An unpushed commit loses it, moved to your uncommitted changes or deleted (Undo
+  puts it back); a pushed one has it reverted in your files; uncommitted work has it
+  discarded. "Cancel commit" takes a whole unpushed commit out of the branch
 - **Reorder commits by dragging them** in the graph (the current branch's unpushed ones), or
   squash, fixup, drop and reword in the interactive rebase editor
 - **Sync**: fetch, pull (`--rebase --autostash`), push (`--force-with-lease` when needed)

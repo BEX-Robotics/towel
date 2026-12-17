@@ -109,7 +109,7 @@ public:
 
     // 0 = not rewordable, 1 = rewordable (local only), 2 = rewordable but already pushed
     int rewordState(const QString &id);
-    void rewriteCommit(const QString &id, const QByteArray &patch, const QStringList &flags, const QString &label); // an unpushed commit without part of its change
+    void rewriteCommit(const QString &id, const QByteArray &patch, const QStringList &flags, const QString &label, bool keep); // an unpushed commit without part of its change
     void applyToFiles(const QByteArray &patch, const QStringList &flags, const QString &label); // to the working files, uncommitted
     void reword(const QString &id, const QString &message, const std::function<void(bool)> &done = {});
 

@@ -279,10 +279,10 @@ int DiffArea::blameAt(int row) const {
     return line >= 0 && line < int(of.size()) ? of[line] : -1;
 }
 
-// The menu's words for undoing `thing` here.
-QString DiffArea::revertLabel(const QString &thing) const {
+// The menu's words for undoing `thing` here (keep: moved to the uncommitted changes).
+QString DiffArea::revertLabel(const QString &thing, bool keep) const {
     switch (m_revert) {
-    case Revert::TakeOut: return QStringLiteral("Take %1 out of the commit").arg(thing);
+    case Revert::TakeOut: return (keep ? QStringLiteral("Move %1 to uncommitted changes") : QStringLiteral("Delete %1 from the commit")).arg(thing);
     case Revert::InFiles: return QStringLiteral("Revert %1, in your files").arg(thing);
     case Revert::Discard: return QStringLiteral("Discard %1…").arg(thing);
     case Revert::None: break;
@@ -341,7 +341,15 @@ void DiffArea::contextMenuEvent(QContextMenuEvent *e) {
     base.path = h.path;
     base.oldPath = h.oldPath;
     QMenu menu(this);
-    auto add = [&](RevertWhat w) { menu.addAction(revertLabel(w.what), this, [this, w] { emit revertRequested(w); }); };
+
+    // out of an unpushed commit: kept as uncommitted work, or gone; elsewhere one way
+    auto add = [&](RevertWhat w) {
+        for (const bool keep : m_revert == Revert::TakeOut ? std::vector<bool>{true, false} : std::vector<bool>{false}) {
+            w.keep = keep;
+            menu.addAction(revertLabel(w.what, keep), this, [this, w] { emit revertRequested(w); });
+        }
+        if (m_revert == Revert::TakeOut) menu.addSeparator();
+    };
     if (RevertWhat w = base; m_rows[size_t(row)].kind == 2 && editAt(row, e->pos(), &w)) add(w);
     if (m_sel.contains(row)) {
         RevertWhat w = base;

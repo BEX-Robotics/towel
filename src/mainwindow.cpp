@@ -907,7 +907,7 @@ void MainWindow::revertChange(const RevertWhat &w) {
     if (mode == DiffArea::Revert::TakeOut) {
         const QString tip = m_repo->commits()->idAt(m_repo->commits()->movable().front()); // the branch as shown
         if (!historyRewriteRefused(tip, QStringLiteral("Take out of the commit")))
-            m_repo->rewriteCommit(m_revertID, patch, flags, QStringLiteral("Take %1 out of %2").arg(w.what, shortId(m_revertID)));
+            m_repo->rewriteCommit(m_revertID, patch, flags, (w.keep ? QStringLiteral("Move %1 out of %2") : QStringLiteral("Delete %1 from %2")).arg(w.what, shortId(m_revertID)), w.keep);
         return;
     }
     if (mode == DiffArea::Revert::Discard) {

@@ -809,50 +809,74 @@ QString recommit(const QString &root, const QString &id, const QString &tree, co
     return err->section(QLatin1Char('\n'), -1).trimmed();
 }
 
+// Commit `id`'s tree with `patch` applied by `flags`, built in an index of its
+// own (the real one is left alone). The tree's id; empty, with `err`, when the
+// patch does not fit.
+QString changedTree(const QString &root, const QString &id, const QByteArray &patch, const QStringList &flags, QString *err) {
+    QString gitDir = {};
+    gitSync(root, {QStringLiteral("rev-parse"), QStringLiteral("--absolute-git-dir")}, &gitDir);
+    const QString index = gitDir.trimmed() + QStringLiteral("/towel-rewrite-index");
+    QProcessEnvironment env = gitEnv();
+    env.insert(QStringLiteral("GIT_INDEX_FILE"), index);
+    const QStringList apply = QStringList{QStringLiteral("apply"), QStringLiteral("--cached"), QStringLiteral("--whitespace=nowarn")} + flags + QStringList{QStringLiteral("-")};
+    QFile::remove(index);
+    const bool built = gitSync(root, {QStringLiteral("read-tree"), id}, err, {}, env) == 0 && gitSync(root, apply, err, patch, env) == 0
+        && gitSync(root, {QStringLiteral("write-tree")}, err, {}, env) == 0;
+    QFile::remove(index);
+
+    return built ? err->trimmed() : QString();
+}
+
 // An unpushed commit without part of its change: `patch` applied to its tree
 // with `flags` (--reverse: taken out), a new commit with that tree, its
 // message, author and date, and the commits above it replayed on top. Undo
-// puts it back.
-void Repo::rewriteCommit(const QString &id, const QByteArray &patch, const QStringList &flags, const QString &label) {
+// puts it back. `keep`: the change stays in the working files, uncommitted.
+void Repo::rewriteCommit(const QString &id, const QByteArray &patch, const QStringList &flags, const QString &label, bool keep) {
     if (m_opRunning || m_path.isEmpty() || patch.isEmpty()) return;
     const QString root = m_path;
-    journalBegin(label, QStringLiteral("--keep"));
+    journalBegin(label, keep ? QStringLiteral("--mixed") : QStringLiteral("--keep")); // a kept change is a local edit: Undo leaves the files be
     setOp(true, label, QString(), false);
     struct Result {
         bool done = false, clash = false; // clash: done, but the uncommitted edits did not go back cleanly
         QString text = {};
     };
-    QtConcurrent::run([root, id, patch, flags]() -> Result {
-        // the commit's tree, changed, in an index of its own: the real one is left alone
-        QString gitDir, out;
-        gitSync(root, {QStringLiteral("rev-parse"), QStringLiteral("--absolute-git-dir")}, &gitDir);
-        const QString index = gitDir.trimmed() + QStringLiteral("/towel-rewrite-index");
-        QProcessEnvironment env = gitEnv();
-        env.insert(QStringLiteral("GIT_INDEX_FILE"), index);
-        const QStringList apply = QStringList{QStringLiteral("apply"), QStringLiteral("--cached"), QStringLiteral("--whitespace=nowarn")} + flags + QStringList{QStringLiteral("-")};
-        QFile::remove(index);
-        const bool built = gitSync(root, {QStringLiteral("read-tree"), id}, &out, {}, env) == 0 && gitSync(root, apply, &out, patch, env) == 0
-            && gitSync(root, {QStringLiteral("write-tree")}, &out, {}, env) == 0;
-        QFile::remove(index);
-        if (!built)
+    QtConcurrent::run([root, id, patch, flags, keep]() -> Result {
+        QString out = {};
+        const QString tree = changedTree(root, id, patch, flags, &out);
+        if (tree.isEmpty())
             return {false, false, QStringLiteral("That change no longer fits the commit; nothing was changed.\n") + out};
 
-        const QString newID = recommit(root, id, out.trimmed(), {}, &out);
+        const QString newID = recommit(root, id, tree, {}, &out);
         if (newID.isEmpty())
             return {false, false, out};
 
-        // the branch moves onto the new commit, the ones above replayed; the files follow
+        // the branch onto the new commit, the ones above replayed, the files following;
+        // the user's own uncommitted edits set aside and put back (--autostash)
         if (gitSync(root, {QStringLiteral("rebase"), QStringLiteral("--rebase-merges"), QStringLiteral("--autostash"), QStringLiteral("--onto"), newID, id}, &out) != 0) {
             QString ignored = {};
             gitSync(root, {QStringLiteral("rebase"), QStringLiteral("--abort")}, &ignored);
             return {false, false, QStringLiteral("Could not replay the later commits on it, nothing was changed.\n") + out};
         }
         if (out.contains(QLatin1String("Applying autostash resulted in conflicts")))
-            return {true, true, QStringLiteral("Taken out of the commit, but your uncommitted edits clashed with it when put back: "
-                                               "the file has conflict markers, and the edits are safe in the stash (git stash list). "
-                                               "Resolve or stash the edits before Undo puts the commit back.")};
+            return {true, true, QStringLiteral("Taken out of the commit%1, but your uncommitted edits clashed with it when put back: the file has "
+                                               "conflict markers, and the edits are safe in the stash (git stash list). Resolve them before Undo.")
+                                    .arg(keep ? QStringLiteral(" (not kept in your files)") : QString())};
 
-        return {true, false, QStringLiteral("Taken out of the commit; Undo puts it back.")};
+        if (!keep)
+            return {true, false, QStringLiteral("Deleted from the commit. Undo puts it back.")};
+
+        // kept: the same change, the other way, into the working files; an edit of
+        // the user's own close by may have moved its context, so less context next
+        QStringList back = flags;
+        if (!back.removeAll(QStringLiteral("--reverse"))) back << QStringLiteral("--reverse");
+        for (const QString &context : {QString(), QStringLiteral("-C1"), QStringLiteral("-C0")}) {
+            QStringList args{QStringLiteral("apply"), QStringLiteral("--whitespace=nowarn")};
+            if (!context.isEmpty()) args << context;
+            if (gitSync(root, args + back + QStringList{QStringLiteral("-")}, &out, patch) == 0)
+                return {true, false, QStringLiteral("Moved out of the commit: it is an uncommitted change now. Undo puts it back.")};
+        }
+        return {true, true, QStringLiteral("Taken out of the commit, but it could not be kept in your files: a later commit or your own "
+                                           "edits changed those lines. Undo puts it back.\n") + out};
     }).then(this, [this, label](const Result &res) {
         setOp(false, label, res.text, !res.done || res.clash);
         journalEnd(res.done);
