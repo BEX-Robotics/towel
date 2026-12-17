@@ -472,21 +472,44 @@ void DiffArea::resizeEvent(QResizeEvent *e) {
     relayout();
 }
 
-void DiffArea::paintText(QPainter &p, const DocLine &l, int from, int to, qreal x, qreal top, const QColor &markBg) const {
+// The changed characters get the strong color; where text was only inserted on
+// the other side, a thin caret marks the place.
+void DiffArea::paintText(QPainter &p, const DocLine &l, int from, int to, qreal x, qreal top) const {
     to = std::min(to, int(l.text.size()));
-    if (from >= to) return;
+    const QColor mark = l.t == '+' ? theme::addMark : theme::delMark, caret = l.t == '+' ? theme::addCaret : theme::delCaret;
     for (const auto &m : l.marks) {
         const int a = std::max(m.first, from), b = std::min(m.second, to);
-        if (a < b) p.fillRect(QRectF(x + (a - from) * m_cw, top, (b - a) * m_cw, m_lh), markBg);
+        if (a < b)
+            p.fillRect(QRectF(x + (a - from) * m_cw, top, (b - a) * m_cw, m_lh), mark);
+        else if (m.first == m.second && m.first >= from && (m.first < to || to == int(l.text.size()))) // a wrapped line's break: once, below
+            p.fillRect(QRectF(x + (m.first - from) * m_cw - 1, top + 1, 2, m_lh - 2), caret);
     }
+    if (from >= to) return;
     const qreal base = top + QFontMetricsF(m_font).ascent();
     int pos = from;
+
+    // on a mark the syntax color may be the mark's own (a green operator on green): bright text there
+    auto run = [&](int a, int b, const QColor &c) {
+        if (a >= b)
+            return;
+
+        p.setPen(c);
+        p.drawText(QPointF(x + (a - from) * m_cw, base), l.text.mid(a, b - a));
+    };
     auto draw = [&](int a, int b, const ColorSpan *s) {
         if (a >= b) return;
         p.setFont(s && s->bold ? m_bold : s && s->italic ? m_italic
                                                          : m_font);
-        p.setPen(s && s->color ? QColor(s->color) : theme::text);
-        p.drawText(QPointF(x + (a - from) * m_cw, base), l.text.mid(a, b - a));
+        const QColor c = s && s->color ? QColor(s->color) : theme::text;
+        int pos = a;
+        for (const auto &m : l.marks) {
+            const int ma = std::max(m.first, pos), mb = std::min(m.second, b);
+            if (ma >= mb) continue;
+            run(pos, ma, c);
+            run(ma, mb, theme::markText);
+            pos = mb;
+        }
+        run(pos, b, c);
     };
     for (const ColorSpan &s : l.spans) {
         const int a = std::max(s.off, from), b = std::min(s.off + s.len, to);
@@ -595,11 +618,20 @@ void DiffArea::paintEvent(QPaintEvent *) {
     size_t first = size_t(std::max<ptrdiff_t>(0, (it - m_y.begin()) - 1));
     const QFont numFont = theme::monoFont(12);
 
-    auto bgFor = [](char t) { return t == '+' ? theme::addBg : t == '-' ? theme::delBg
-                                                                        : theme::bg; };
-    auto gutterFor = [](char t) { return t == '+' ? theme::addGutter : t == '-' ? theme::delGutter
-                                                                                : theme::gutter; };
-    auto markFor = [](char t) { return t == '+' ? theme::addMark : theme::delMark; };
+    // colors by how the line changed (DocLine::tone)
+    auto bgFor = [](const DocLine *l) {
+        if (l->t == ' ') return theme::bg;
+        if (l->tone == 'w') return theme::wsBg;
+        if (l->tone == 'v') return theme::movedBg;
+        if (l->tone == 'm') return l->t == '+' ? theme::addEditBg : theme::delEditBg;
+        return l->t == '+' ? theme::addBg : theme::delBg;
+    };
+    auto gutterFor = [](const DocLine *l) {
+        if (l->t == ' ') return theme::gutter;
+        if (l->tone == 'w') return theme::wsGutter;
+        if (l->tone == 'v') return theme::movedGutter;
+        return l->t == '+' ? theme::addGutter : theme::delGutter;
+    };
 
     for (size_t i = first; i < m_rows.size(); ++i) {
         const int top = m_y[i] - sv;
@@ -615,9 +647,9 @@ void DiffArea::paintEvent(QPaintEvent *) {
         }
         auto paintSide = [&](const DocLine *l, int x0, int width, bool newSide, bool numbersBoth) {
             const char t = l ? l->t : 0;
-            p.fillRect(x0, top, width, h, l ? bgFor(t) : theme::filler);
+            p.fillRect(x0, top, width, h, l ? bgFor(l) : theme::filler);
             const int gw = numbersBoth ? 2 * numberWidth() : numberWidth();
-            p.fillRect(x0, top, gw, h, l ? gutterFor(t) : theme::filler);
+            p.fillRect(x0, top, gw, h, l ? gutterFor(l) : theme::filler);
             if (!l) return;
             p.setFont(numFont);
             p.setPen(theme::faint);
@@ -632,7 +664,7 @@ void DiffArea::paintEvent(QPaintEvent *) {
             if (numbersBoth) {
                 p.setFont(m_font);
                 if (t != ' ') {
-                    p.setPen(t == '+' ? theme::green : theme::red);
+                    p.setPen(l->tone == 'v' ? theme::moved : l->tone == 'w' ? theme::faint : t == '+' ? theme::green : theme::red);
                     p.drawText(QPointF(x0 + gw + 6, top + 1 + QFontMetricsF(m_font).ascent()), t == '+' ? QStringLiteral("+") : QStringLiteral("−"));
                 }
                 textX = x0 + gw + 22;
@@ -642,11 +674,11 @@ void DiffArea::paintEvent(QPaintEvent *) {
             if (m_wrap || m_split) {
                 const std::vector<int> b = breaks(l->text, m_cols);
                 for (size_t v = 0; v < b.size(); ++v)
-                    paintText(p, *l, b[v], v + 1 < b.size() ? b[v + 1] : int(l->text.size()), textX, top + 1 + int(v) * m_lh, markFor(t));
+                    paintText(p, *l, b[v], v + 1 < b.size() ? b[v + 1] : int(l->text.size()), textX, top + 1 + int(v) * m_lh);
             } else {
                 // horizontal scroll: start at the first visible column
                 const int c0 = int(sh / m_cw);
-                paintText(p, *l, c0, c0 + int(width / m_cw) + 2, textX - (sh - c0 * m_cw), top + 1, markFor(t));
+                paintText(p, *l, c0, c0 + int(width / m_cw) + 2, textX - (sh - c0 * m_cw), top + 1);
             }
             p.restore();
         };
@@ -659,7 +691,7 @@ void DiffArea::paintEvent(QPaintEvent *) {
             paintSide(r.a, m_blame ? blameWidth() : 0, vw - (m_blame ? blameWidth() : 0), r.a->t != '-', !m_blame); // blame: one number column
             if (m_blame) paintBlame(p, int(i), top, h);
         }
-    }
+    } // rows
 
     if (!m_split) paintSelection(p, sv, vh);
 

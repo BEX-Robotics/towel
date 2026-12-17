@@ -67,7 +67,7 @@ private:
     void relayout();
     int visualLines(const DocLine *l, int cols) const;
     static std::vector<int> breaks(const QString &text, int cols); // start column of each visual line
-    void paintText(QPainter &p, const DocLine &l, int from, int to, qreal x, qreal top, const QColor &markBg) const;
+    void paintText(QPainter &p, const DocLine &l, int from, int to, qreal x, qreal top) const;
     void paintBlame(QPainter &p, int row, int top, int h) const;
     void paintSelection(QPainter &p, int sv, int vh) const;
     int blameAt(int row) const;
