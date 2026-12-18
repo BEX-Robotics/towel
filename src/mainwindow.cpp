@@ -258,7 +258,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
 
         // only this op's own strip, long enough to read; a later op's stays
         if (ok) QTimer::singleShot(6000, this, [this, done = ++m_opSeq] {
-            if (done == m_opSeq && !m_repo->opRunning() && !m_repo->opFailed()) m_repo->dismissOp();
+            if (done == m_opSeq && !m_repo->opRunning() && !m_repo->opFailed() && !m_opLog->isVisible()) m_repo->dismissOp(); // output opened: stays
         });
     });
 
