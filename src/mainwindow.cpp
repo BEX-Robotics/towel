@@ -62,33 +62,10 @@ void setLook(const QString &look) {
 class Logo : public QWidget {
 public:
     explicit Logo(int size, QWidget *parent = 0) : QWidget(parent) { setFixedSize(theme::z(size), theme::z(size)); }
-    static void draw(QPainter &p, const QRectF &r) {
-        p.save();
-        p.setRenderHint(QPainter::Antialiasing);
-        p.translate(r.topLeft());
-        p.scale(r.width() / 64.0, r.height() / 64.0);
-        const QColor a(0x5a, 0xa9, 0xe6), b(0xe0, 0x71, 0x9c);
-        QPen pen(a, 5, Qt::SolidLine, Qt::RoundCap);
-        p.setPen(pen);
-        p.drawLine(QPointF(22, 12), QPointF(22, 52));
-        pen.setColor(b);
-        p.setPen(pen);
-        QPainterPath path(QPointF(22, 42));
-        path.cubicTo(22, 32, 42, 34, 42, 24);
-        path.lineTo(42, 18);
-        p.drawPath(path);
-        p.setPen(Qt::NoPen);
-        p.setBrush(a);
-        p.drawEllipse(QPointF(22, 52), 7, 7);
-        p.drawEllipse(QPointF(22, 12), 7, 7);
-        p.setBrush(b);
-        p.drawEllipse(QPointF(42, 18), 7, 7);
-        p.restore();
-    }
 
-    // The whole app icon, as icons/towel.svg draws it: a towel on a rail with the graph
-    // woven in. The window manager shows this one (Alt+Tab); the taskbar shows the file.
-    static void drawAppIcon(QPainter &p, const QRectF &r) {
+    // The app icon, as icons/towel.svg draws it: a towel on a rail with the graph woven
+    // in. The window icon (Alt+Tab) and the logos in the window; the taskbar shows the file.
+    static void draw(QPainter &p, const QRectF &r) {
         p.save();
         p.setRenderHint(QPainter::Antialiasing);
         p.translate(r.topLeft());
@@ -166,7 +143,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
     icon.fill(Qt::transparent);
     {
         QPainter p(&icon);
-        Logo::drawAppIcon(p, QRectF(0, 0, 128, 128));
+        Logo::draw(p, QRectF(0, 0, 128, 128));
     }
     setWindowIcon(icon);
 
