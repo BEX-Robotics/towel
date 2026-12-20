@@ -86,6 +86,54 @@ public:
         p.restore();
     }
 
+    // The whole app icon, as icons/towel.svg draws it: a towel on a rail with the graph
+    // woven in. The window manager shows this one (Alt+Tab); the taskbar shows the file.
+    static void drawAppIcon(QPainter &p, const QRectF &r) {
+        p.save();
+        p.setRenderHint(QPainter::Antialiasing);
+        p.translate(r.topLeft());
+        p.scale(r.width() / 64.0, r.height() / 64.0);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0x1b, 0x1d, 0x23)); // dark in either look, as the file is
+        p.drawRoundedRect(QRectF(0, 0, 64, 64), 14, 14);
+        p.setBrush(QColor(0x8a, 0x8f, 0x9c));
+        p.drawRoundedRect(QRectF(8, 9, 48, 5), 2.5, 2.5);
+        QPainterPath towel(QPointF(14, 11.5));
+        towel.lineTo(50, 11.5);
+        towel.lineTo(50, 53);
+        for (int x = 46; x >= 14; x -= 4)
+            towel.lineTo(x, (x / 4) % 2 ? 51 : 53); // the zigzag hem: up at x = 46, 38, 30, 22, 14
+
+        towel.closeSubpath();
+        p.setBrush(QColor(0xec, 0xe6, 0xda));
+        p.drawPath(towel);
+        p.setBrush(QColor(0xd8, 0xcf, 0xbf));
+        p.drawRect(QRectF(14, 44, 36, 2.5));
+        drawGraph(p);
+        p.restore();
+    }
+
+private:
+    static void drawGraph(QPainter &p) {
+        const QColor a(0x5a, 0xa9, 0xe6), b(0xe0, 0x71, 0x9c);
+        QPen pen(a, 4, Qt::SolidLine, Qt::RoundCap);
+        p.setBrush(Qt::NoBrush);
+        p.setPen(pen);
+        p.drawLine(QPointF(24, 18), QPointF(24, 46));
+        pen.setColor(b);
+        p.setPen(pen);
+        QPainterPath path(QPointF(24, 39));
+        path.cubicTo(24, 31, 40, 33, 40, 25);
+        path.lineTo(40, 21);
+        p.drawPath(path);
+        p.setPen(Qt::NoPen);
+        p.setBrush(a);
+        p.drawEllipse(QPointF(24, 44), 5, 5);
+        p.drawEllipse(QPointF(24, 18), 5, 5);
+        p.setBrush(b);
+        p.drawEllipse(QPointF(40, 20), 5, 5);
+    }
+
 protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
@@ -118,11 +166,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_repo(Repo::inst
     icon.fill(Qt::transparent);
     {
         QPainter p(&icon);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.setBrush(QColor(0x1b, 0x1d, 0x23)); // the app icon is dark in either look, as its file is
-        p.setPen(Qt::NoPen);
-        p.drawRoundedRect(QRectF(0, 0, 128, 128), 28, 28);
-        Logo::draw(p, QRectF(0, 0, 128, 128));
+        Logo::drawAppIcon(p, QRectF(0, 0, 128, 128));
     }
     setWindowIcon(icon);
 
