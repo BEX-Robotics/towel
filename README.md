@@ -47,7 +47,14 @@ Grab the latest build from [Releases](https://github.com/BEX-Robotics/towel/rele
 
 - **Ubuntu 26.04:** `sudo apt install ./Towel-…-ubuntu-26.04-amd64.deb` (small: it uses
   the system's Qt). It adds Towel's apt repository, so later releases arrive with the
-  system's updates.
+  system's updates. Or add the repository first and install from it:
+
+  ```sh
+  sudo wget -qO /usr/share/keyrings/towel.asc https://bex-robotics.github.io/towel/apt/towel.asc
+  printf 'Types: deb\nURIs: https://bex-robotics.github.io/towel/apt\nSuites: resolute\nComponents: main\nSigned-By: /usr/share/keyrings/towel.asc\n' \
+    | sudo tee /etc/apt/sources.list.d/towel.sources
+  sudo apt update && sudo apt install towel
+  ```
 - **Linux:** `Towel-…-linux-x86_64.AppImage`. Make it executable (`chmod +x`) and run it. Or
   the Flatpak, sandboxed: `flatpak install --user Towel-…-linux-x86_64.flatpak` (it takes KDE's
   runtime from Flathub, so add the Flathub remote first if your system lacks it). On Arch,
