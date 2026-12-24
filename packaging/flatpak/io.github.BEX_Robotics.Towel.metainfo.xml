@@ -63,6 +63,15 @@
     <category>RevisionControl</category>
   </categories>
   <releases>
+    <release version="0.6.0" date="2026-12-24">
+      <description>
+        <p>Revert anywhere: right-click in a diff to undo one change, the selected
+        lines, a block or a whole file. From an unpushed commit, the change is
+        deleted or moved to the uncommitted changes. On Ubuntu 26.04 a small .deb
+        that keeps itself updated through Towel's own apt repository. The towel
+        is the logo everywhere, Alt+Tab included.</p>
+      </description>
+    </release>
     <release version="0.5.0" date="2026-12-18">
       <description>
         <p>A light look as well as the dark one, following the desktop and
