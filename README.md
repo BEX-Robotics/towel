@@ -12,7 +12,7 @@ engine: under 100 MB resident with a 12,700-commit repository open, and history 
 ## What it does
 
 - **Commit graph**: colored lanes, avatars (GitHub / Gravatar), branch and tag pills,
-  and a size icon per commit, from a pencil for a one-liner to a nuke for a sweeping change
+  and a size icon per commit, from a pencil for a one-liner to the big bang for a sweeping change
 - **Diffs**: unified or split, hunks or full file, word-level marks, syntax highlighting,
   image diffs; select commits (Ctrl+click, Shift+click) and right-click to see **their changes
   together** or to **compare** two

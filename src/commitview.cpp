@@ -37,9 +37,10 @@ QString relativeTime(qint64 t) {
     return locale.toString(at.date(), at.date().year() == QDate::currentDate().year() ? QStringLiteral("d MMM") : QStringLiteral("d MMM yyyy"));
 }
 
-// How much a commit moved, from a pencil to a nuke, by lines added plus
-// removed (CommitModel::blast). The steps are meant to make a typical commit
-// a sword or a firecracker and leave the nuke for the rare sweeping one.
+// How much a commit moved, from a pencil to the big bang, by lines added
+// plus removed (CommitModel::blast). The steps are meant to make a typical commit
+// a sword or a firecracker and leave the nuke and the sky above it for the rare
+// sweeping one.
 struct Blast {
     QString icon, name;
 };
@@ -53,11 +54,13 @@ Blast blastRadius(int lines) {
         {80, {QString::fromUtf8("\xf0\x9f\x97\xa1\xef\xb8\x8f"), QStringLiteral("sword")}},      // UTF-8 for "🗡️" (dagger)
         {250, {QString::fromUtf8("\xf0\x9f\xa7\xa8"), QStringLiteral("firecracker")}},             // UTF-8 for "🧨" (firecracker)
         {800, {QString::fromUtf8("\xf0\x9f\x92\xa3"), QStringLiteral("bomb")}},                    // UTF-8 for "💣" (bomb)
+        {2000, {QString::fromUtf8("\xe2\x98\xa2\xef\xb8\x8f"), QStringLiteral("nuke")}},           // UTF-8 for "☢️" (radioactive)
+        {5000, {QString::fromUtf8("\xf0\x9f\x8c\x9f"), QStringLiteral("supernova")}},              // UTF-8 for "🌟" (glowing star)
     };
     for (const auto &s : steps)
         if (lines <= s.max) return s.blast;
 
-    return {QString::fromUtf8("\xe2\x98\xa2\xef\xb8\x8f"), QStringLiteral("nuke")}; // UTF-8 for "☢️" (radioactive)
+    return {QString::fromUtf8("\xf0\x9f\x8c\x8c"), QStringLiteral("big bang")}; // UTF-8 for "🌌" (milky way)
 }
 
 QColor withAlpha(QColor c, qreal a) {
