@@ -1,0 +1,6 @@
+#!/bin/sh
+# Takes Towel's apt repository away with Towel (postinst added it).
+set -e
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+    rm -f /etc/apt/sources.list.d/towel.sources
+fi

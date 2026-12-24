@@ -17,6 +17,12 @@ ROOT=$WORK/root
 MAINTAINER="BEX Robotics <254324686+pavel-bex@users.noreply.github.com>"
 
 DESTDIR=$ROOT cmake --install "$BUILD"
+SRC=$(realpath "$(dirname "$0")/..")
+ARCH=$(dpkg --print-architecture)
+SUITE=$(. /etc/os-release && echo "$VERSION_CODENAME")
+# Towel's apt repository: the package carries its key, and its install script
+# adds the repository for this distribution (packaging/apt)
+install -Dm644 "$SRC/packaging/apt/towel.asc" "$ROOT/usr/share/keyrings/towel.asc"
 strip --strip-unneeded "$ROOT/usr/bin/towel"
 DOC=$ROOT/usr/share/doc/towel
 mkdir -p "$DOC"
@@ -43,13 +49,16 @@ gzip -9n < "$WORK/changelog" > "$DOC/changelog.gz"
 
 # dpkg-shlibdeps wants to run in a source tree: a debian/control is all it reads
 mkdir -p "$WORK/debian" "$ROOT/DEBIAN"
+sed "s/@SUITE@/$SUITE/; s/@ARCH@/$ARCH/" "$SRC/packaging/apt/postinst" > "$ROOT/DEBIAN/postinst"
+install -m755 "$SRC/packaging/apt/postrm" "$ROOT/DEBIAN/postrm"
+chmod 755 "$ROOT/DEBIAN/postinst"
 printf 'Source: towel\n\nPackage: towel\nArchitecture: any\n' > "$WORK/debian/control"
 LIBS=$(cd "$WORK" && dpkg-shlibdeps -O "$ROOT/usr/bin/towel" | sed -n 's/^shlibs:Depends=//p')
 
 cat > "$ROOT/DEBIAN/control" <<EOF
 Package: towel
 Version: $VERSION
-Architecture: $(dpkg --print-architecture)
+Architecture: $ARCH
 Maintainer: $MAINTAINER
 Installed-Size: $(du -sk --exclude=DEBIAN "$ROOT" | cut -f1)
 Depends: $LIBS, git

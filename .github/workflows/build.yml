@@ -227,6 +227,7 @@ jobs:
           apt-get purge -y -q --auto-remove cmake ninja-build g++ dpkg-dev qt6-base-dev \
             libkf6syntaxhighlighting-dev libgit2-dev libkrb5-dev
           apt-get install -y -q ./out/*.deb
+          test -s /etc/apt/sources.list.d/towel.sources || { echo "::error::no apt source"; exit 1; }
           timeout 60 towel "$GITHUB_WORKSPACE" || true
           test -s "$TOWEL_SHOT" || { echo "::error::Towel did not start: no screenshot"; exit 1; }
 
@@ -247,3 +248,60 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: out/*
+
+  # Towel's apt repository, on GitHub Pages: the .debs of the last five releases,
+  # signed. An installed .deb adds it to apt, so later releases arrive as system
+  # updates. Runs on a release tag, and by hand (workflow_dispatch) to republish.
+  apt:
+    name: apt repository
+    needs: deb
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}apt/
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The releases' .debs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir debs
+          tags=$(gh release list -R "$GITHUB_REPOSITORY" -L 5 --json tagName -q '.[].tagName')
+          for tag in $tags; do
+            assets=$(gh release view "$tag" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name')
+            # the releases from before Towel had a .deb have none
+            if grep -q 'ubuntu-26\.04-amd64\.deb$' <<< "$assets"; then
+              gh release download "$tag" -R "$GITHUB_REPOSITORY" -D debs -p '*-ubuntu-26.04-amd64.deb'
+            fi
+          done
+          ls -l debs
+          # a release's run must publish that release, or apt would never offer it
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            test -s "debs/Towel-${GITHUB_REF_NAME#v}-ubuntu-26.04-amd64.deb"
+          fi
+
+      - name: Build and sign
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          command -v apt-ftparchive || { sudo apt-get update -q; sudo apt-get install -y -q apt-utils; }
+          gpg --batch --import <<< "$APT_SIGNING_KEY"
+          ci/apt-repo.sh debs resolute site/apt
+          printf '<!doctype html><meta http-equiv="refresh" content="0; url=https://github.com/%s">\n' \
+            "$GITHUB_REPOSITORY" > site/index.html
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Adds Towel's apt repository, signed with the key this package installs, so later
+# releases come with the system's own updates (Software Updater, apt upgrade).
+# Written only when there is none, so an edit to it stays. postrm takes it away
+# with Towel. ci/deb.sh fills in the distribution and architecture.
+set -e
+LIST=/etc/apt/sources.list.d/towel.sources
+if [ "$1" = configure ] && [ ! -e "$LIST" ]; then
+    cat > "$LIST" <<SOURCES
+Types: deb
+URIs: https://bex-robotics.github.io/towel/apt
+Suites: @SUITE@
+Components: main
+Architectures: @ARCH@
+Signed-By: /usr/share/keyrings/towel.asc
+SOURCES
+fi

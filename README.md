@@ -46,7 +46,8 @@ engine: under 100 MB resident with a 12,700-commit repository open, and history 
 Grab the latest build from [Releases](https://github.com/BEX-Robotics/towel/releases/latest):
 
 - **Ubuntu 26.04:** `sudo apt install ./Towel-…-ubuntu-26.04-amd64.deb` (small: it uses
-  the system's Qt).
+  the system's Qt). It adds Towel's apt repository, so later releases arrive with the
+  system's updates.
 - **Linux:** `Towel-…-linux-x86_64.AppImage`. Make it executable (`chmod +x`) and run it. Or
   the Flatpak, sandboxed: `flatpak install --user Towel-…-linux-x86_64.flatpak` (it takes KDE's
   runtime from Flathub, so add the Flathub remote first if your system lacks it). On Arch,
